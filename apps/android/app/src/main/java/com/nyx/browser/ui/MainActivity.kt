@@ -14,6 +14,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -49,6 +50,7 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
+        setupSystemBarInsets()
         setupControls()
         setupBackNavigation()
         setupFullscreenCallbacks()
@@ -88,6 +90,46 @@ class MainActivity : AppCompatActivity() {
         app.tabManager.onFullscreenExit = null
         detachCurrentWebView()
         super.onDestroy()
+    }
+
+    private fun setupSystemBarInsets() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+
+        val topBaseLeft = binding.topBar.paddingLeft
+        val topBaseTop = binding.topBar.paddingTop
+        val topBaseRight = binding.topBar.paddingRight
+        val topBaseBottom = binding.topBar.paddingBottom
+
+        val bottomBaseLeft = binding.bottomBar.paddingLeft
+        val bottomBaseTop = binding.bottomBar.paddingTop
+        val bottomBaseRight = binding.bottomBar.paddingRight
+        val bottomBaseBottom = binding.bottomBar.paddingBottom
+
+        ViewCompat.setOnApplyWindowInsetsListener(binding.root) { _, insets ->
+            val systemBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+
+            binding.topBar.setPadding(
+                topBaseLeft + systemBars.left,
+                topBaseTop + systemBars.top,
+                topBaseRight + systemBars.right,
+                topBaseBottom
+            )
+            binding.bottomBar.setPadding(
+                bottomBaseLeft + systemBars.left,
+                bottomBaseTop,
+                bottomBaseRight + systemBars.right,
+                bottomBaseBottom + maxOf(systemBars.bottom, ime.bottom)
+            )
+            insets
+        }
+        ViewCompat.requestApplyInsets(binding.root)
     }
 
     private fun setupControls() {
