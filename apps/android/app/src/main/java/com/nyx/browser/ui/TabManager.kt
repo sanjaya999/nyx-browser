@@ -27,7 +27,7 @@ import java.util.UUID
 data class BrowserTab(
     val id: String,
     val webView: NyxWebView,
-    @Volatile var url: String = DEFAULT_HOME_URL,
+    @Volatile var url: String = TabManager.DEFAULT_HOME_URL,
     @Volatile var title: String = "New Tab",
     @Volatile var progress: Int = 100,
     @Volatile var isLoading: Boolean = false,
