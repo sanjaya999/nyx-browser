@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
+import * as http from 'node:http';
+import * as https from 'node:https';
 import * as path from 'node:path';
+import * as zlib from 'node:zlib';
 import { normalizeListSyntax } from './guard';
 import { PACKAGE_ROOT, SEED_DIR } from './paths';
 import { FILTER_SOURCES, RESOURCES_SOURCE, SEED_SOURCE, type FilterSource } from './sources';
@@ -125,6 +128,70 @@ export function readSeedDomains(): string[] {
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+/** Native node:http/node:https transport — avoids Windows undici Parser.finish assert crashes. */
+const nodeHttpFetch: FetchLike = (url, init) => {
+  const maxRedirects = 5;
+  const run = (targetUrl: string, hops: number): Promise<Awaited<ReturnType<FetchLike>>> =>
+    new Promise((resolve, reject) => {
+      let parsed: URL;
+      try {
+        parsed = new URL(targetUrl);
+      } catch (e) {
+        reject(e);
+        return;
+      }
+      const mod = parsed.protocol === 'http:' ? http : https;
+      const req = mod.request(
+        parsed,
+        {
+          method: 'GET',
+          headers: {
+            'accept-encoding': 'gzip, deflate, br',
+            ...(init?.headers ?? {}),
+          },
+          signal: init?.signal,
+        },
+        (res) => {
+          const status = res.statusCode ?? 0;
+          const loc = res.headers.location;
+          if (status >= 300 && status < 400 && loc && hops < maxRedirects) {
+            res.resume();
+            const nextUrl = new URL(loc, parsed).toString();
+            run(nextUrl, hops + 1).then(resolve, reject);
+            return;
+          }
+          const enc = String(res.headers['content-encoding'] ?? '').toLowerCase();
+          let stream: NodeJS.ReadableStream = res;
+          if (enc === 'gzip') stream = res.pipe(zlib.createGunzip());
+          else if (enc === 'deflate') stream = res.pipe(zlib.createInflate());
+          else if (enc === 'br') stream = res.pipe(zlib.createBrotliDecompress());
+
+          const chunks: Buffer[] = [];
+          stream.on('data', (c: Buffer | string) => chunks.push(typeof c === 'string' ? Buffer.from(c) : c));
+          stream.on('error', reject);
+          stream.on('end', () => {
+            const body = Buffer.concat(chunks).toString('utf8');
+            const hdrs = res.headers;
+            resolve({
+              ok: status >= 200 && status < 300,
+              status,
+              text: async () => body,
+              headers: {
+                get(name: string) {
+                  const v = hdrs[name.toLowerCase()];
+                  return Array.isArray(v) ? v.join(', ') : (v ?? null);
+                },
+              },
+            });
+          });
+        },
+      );
+      req.on('error', reject);
+      req.end();
+    });
+  return run(url, 0);
+};
+
 async function fetchTextOnce(fetchImpl: FetchLike, url: string, timeoutMs: number): Promise<string> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(new Error(`timeout after ${timeoutMs}ms`)), timeoutMs);
@@ -145,7 +212,7 @@ export async function fetchList(
   opts: { fetchImpl?: FetchLike; timeoutMs?: number; retries?: number; log?: (m: string) => void } = {},
 ): Promise<FetchedList> {
   if (source.localPath) return readLocal(source, source.id === SEED_SOURCE.id ? 'seed' : 'local');
-  const fetchImpl = opts.fetchImpl ?? (globalThis.fetch as unknown as FetchLike);
+  const fetchImpl = opts.fetchImpl ?? nodeHttpFetch;
   const timeoutMs = opts.timeoutMs ?? 30_000;
   const retries = Math.max(1, opts.retries ?? 2);
   const errors: string[] = [];
