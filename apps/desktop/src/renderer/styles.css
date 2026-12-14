@@ -13,6 +13,9 @@ svg,img { width:17px; height:17px; flex:none }
 #strip { height:36px; padding:4px 8px 0; gap:2px }
 #tabs { min-width:0; gap:2px; overflow:auto; scrollbar-width:none }
 .tab { border-radius:9px 9px 0 0; height:32px; min-width:100px; width:210px; padding:0 5px 0 8px; color:var(--dim); cursor:pointer }
+.tab.sleeping { opacity:.58 }
+.tab.sleeping:hover { opacity:.88 }
+.tab .sleep-badge { width:14px; height:14px; color:var(--accent) }
 .tab.active,nav,aside { background:var(--surface); color:white }
 .tab button { min-width:21px; height:22px; padding:2px }
 .tab button svg { width:14px }
@@ -54,6 +57,9 @@ h3 { font-size:15px; margin:18px 0 8px }
 label { border-top:1px solid var(--line); padding:14px 0 }
 input[type=checkbox] { accent-color:var(--accent); width:17px; height:17px }
 .metric { color:#acb5ff; font-size:26px; font-weight:600; margin:18px 0 }
+.memory-row { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 0 14px }
+.action-btn { background:#7c8cff22; color:#aab4ff; padding:0 10px; font-size:12px; height:28px }
+.action-btn:hover { background:#7c8cff38 }
 p { color:var(--dim); line-height:1.6 }
 
 main { overflow:hidden; padding:15vh 12%; overflow-wrap:anywhere }

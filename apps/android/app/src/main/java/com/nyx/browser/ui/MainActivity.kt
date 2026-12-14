@@ -147,10 +147,11 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnReload.setOnClickListener {
             val tab = app.tabManager.getActiveTab() ?: return@setOnClickListener
+            val wv = tab.webView ?: app.tabManager.wakeTab(tab)
             if (tab.isLoading) {
-                tab.webView.stopLoading()
+                wv.stopLoading()
             } else {
-                tab.webView.reload()
+                wv.reload()
             }
         }
 
@@ -159,13 +160,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnBack.setOnClickListener {
-            val tab = app.tabManager.getActiveTab() ?: return@setOnClickListener
-            if (tab.webView.canGoBack()) tab.webView.goBack()
+            val wv = app.tabManager.getActiveTab()?.webView ?: return@setOnClickListener
+            if (wv.canGoBack()) wv.goBack()
         }
 
         binding.btnForward.setOnClickListener {
-            val tab = app.tabManager.getActiveTab() ?: return@setOnClickListener
-            if (tab.webView.canGoForward()) tab.webView.goForward()
+            val wv = app.tabManager.getActiveTab()?.webView ?: return@setOnClickListener
+            if (wv.canGoForward()) wv.goForward()
         }
 
         binding.btnNewTab.setOnClickListener {
@@ -207,9 +208,9 @@ class MainActivity : AppCompatActivity() {
                     exitFullscreen()
                     return
                 }
-                val tab = app.tabManager.getActiveTab()
-                if (tab != null && tab.webView.canGoBack()) {
-                    tab.webView.goBack()
+                val wv = app.tabManager.getActiveTab()?.webView
+                if (wv != null && wv.canGoBack()) {
+                    wv.goBack()
                 } else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
@@ -300,8 +301,8 @@ class MainActivity : AppCompatActivity() {
                 if (activeTab.isLoading && activeTab.progress < 100) View.VISIBLE else View.GONE
             binding.progressBar.progress = activeTab.progress
 
-            binding.btnBack.alpha = if (activeTab.webView.canGoBack()) 1.0f else 0.4f
-            binding.btnForward.alpha = if (activeTab.webView.canGoForward()) 1.0f else 0.4f
+            binding.btnBack.alpha = if (activeTab.webView?.canGoBack() == true) 1.0f else 0.4f
+            binding.btnForward.alpha = if (activeTab.webView?.canGoForward() == true) 1.0f else 0.4f
         }
 
         val media = snapshot.activeMediaState
@@ -318,14 +319,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun attachTabWebView(tab: BrowserTab) {
-        if (attachedTabId == tab.id && tab.webView.parent === binding.webViewContainer) {
+        val webView = tab.webView ?: app.tabManager.wakeTab(tab)
+        if (attachedTabId == tab.id && webView.parent === binding.webViewContainer) {
             return
         }
         detachCurrentWebView()
-        (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
-        tab.webView.attachBaseContextForActivity(this)
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.attachBaseContextForActivity(this)
         binding.webViewContainer.addView(
-            tab.webView,
+            webView,
             ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT

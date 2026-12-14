@@ -30,11 +30,13 @@ class NyxApplication : Application() {
     override fun onCreate() {
         super.onCreate()
 
-        val ruleset = loadBundledRuleset()
-        adBlockEngine = AdBlockEngine(ruleset)
+        var ruleset: AndroidRulesetV1? = loadBundledRuleset()
+        val loaded = ruleset!!
+        adBlockEngine = AdBlockEngine(loaded)
         shieldsStore = ShieldsStore(SharedPrefsShieldsPersistence(this))
-        urlCleaner = UrlCleaner(ruleset.urlCleaner)
-        httpsFirstController = HttpsFirstController(ruleset.httpsFirst)
+        urlCleaner = UrlCleaner(loaded.urlCleaner)
+        httpsFirstController = HttpsFirstController(loaded.httpsFirst)
+        ruleset = null
         injectableScripts = InjectableScripts(this)
 
         tabManager = TabManager(
@@ -53,6 +55,13 @@ class NyxApplication : Application() {
             onBlockedInActiveTab = { tabManager.incrementActiveTabBlockedCount() }
         )
         NyxServiceWorkerClient.installIfSupported(swClient)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::tabManager.isInitialized) {
+            tabManager.trimMemory(level)
+        }
     }
 
     private fun loadBundledRuleset(): AndroidRulesetV1 {

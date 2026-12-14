@@ -83,11 +83,15 @@
   focusAddress(() => { url.focus(); url.select(); });
 
   function tabElement(tab: TabInfo) {
-    const el = node('div', '', 'tab' + (tab.id === state.active ? ' active' : ''));
+    const el = node('div', '', 'tab' + (tab.id === state.active ? ' active' : '') + (tab.sleeping ? ' sleeping' : ''));
     el.onclick = () => send('switch', tab.id);
     el.onauxclick = e => { if (e.button === 1) send('close', tab.id); };
-    el.title = tab.url;
-    if (tab.icon.startsWith('https://')) {
+    el.title = (tab.sleeping ? 'Sleeping tab (click to wake) · ' : '') + tab.url;
+    if (tab.sleeping) {
+      const badge = icon('moon');
+      badge.classList.add('sleep-badge');
+      el.append(badge);
+    } else if (tab.icon.startsWith('https://')) {
       const img = node('img');
       img.referrerPolicy = 'no-referrer';
       img.src = tab.icon;
@@ -132,7 +136,15 @@
           checkbox('Allowlist this site', state.mode === 'off', checked => send('mode', checked ? 'off' : 'strict')));
       } else items.append(node('p', 'Open a website to change its Shields settings.'));
       items.append(checkbox('Keep background audio alive', state.keepAlive, v => send('keepAlive', v)),
-        checkbox('Close to tray while playing', state.tray, v => send('tray', v)));
+        checkbox('Close to tray while playing', state.tray, v => send('tray', v)),
+        checkbox('Memory Saver (sleep idle tabs)', state.memorySaver, v => send('memorySaver', v)));
+      const memoryRow = node('div', '', 'memory-row');
+      const sleepingLabel = state.sleepingCount === 1 ? '1 sleeping tab' : state.sleepingCount + ' sleeping tabs';
+      memoryRow.append(node('small', sleepingLabel));
+      const sleepBtn = button('Sleep idle tabs now', () => send('sleepIdle'));
+      sleepBtn.className = 'action-btn';
+      memoryRow.append(sleepBtn);
+      items.append(memoryRow);
       const engines = node('select');
       for (const engine of ['DuckDuckGo','Google']) engines.append(new Option(engine, engine));
       engines.value = state.engine;
@@ -177,7 +189,7 @@
     state = next;
     active = state.tabs.find(t => t.id === state.active)!;
     const tabsKey = JSON.stringify([state.active, state.player?.id,
-      state.tabs.map(t => [t.id, t.title, t.url, t.icon, t.error, t.audible, t.muted])]);
+      state.tabs.map(t => [t.id, t.title, t.url, t.icon, t.error, t.audible, t.muted, t.sleeping])]);
     if (lastTabs !== tabsKey) {
       lastTabs = tabsKey;
       $('#tabs').replaceChildren(...state.tabs.map(tabElement));
@@ -209,7 +221,7 @@
     $('#matches').textContent = state.matches;
     if (finding) { query.value = ''; query.focus(); }
     const panelKey = JSON.stringify([state.panel, state.panel === 'shields'
-      ? [active.url, active.blocked, state.mode, state.keepAlive, state.tray, state.engine]
+      ? [active.url, active.blocked, state.mode, state.keepAlive, state.tray, state.memorySaver, state.sleepingCount, state.engine]
       : state.panel && state[state.panel]]);
     if (panelKey !== lastPanel) {
       lastPanel = panelKey;

@@ -12,6 +12,7 @@ export class Storage {
   settings = {
     keepAlive: true,
     closeToTrayWhilePlaying: process.platform === 'win32',
+    memorySaver: true,
     engine: 'DuckDuckGo' as Engine,
   };
   private file?: string;
@@ -33,7 +34,7 @@ export class Storage {
           if (isMode(mode)) this.modes[host] = mode;
         }
       }
-      for (const key of ['keepAlive', 'closeToTrayWhilePlaying'] as const) {
+      for (const key of ['keepAlive', 'closeToTrayWhilePlaying', 'memorySaver'] as const) {
         if (typeof data.settings?.[key] === 'boolean') this.settings[key] = data.settings[key];
       }
       if (data.settings?.engine === 'Google') this.settings.engine = 'Google';

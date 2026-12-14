@@ -5,11 +5,12 @@ import { hostname } from './url';
 
 export function installIPC(windows: Set<Browser>) {
   ipcMain.on('nyx:media-state', (event, state) => {
-    const id = event.sender.id;
-    const browser = [...windows].find(b => b.tabs.tabs.has(id));
-    if (!browser || typeof state?.playing !== 'boolean') return;
+    const wcId = event.sender.id;
+    const browser = [...windows].find(b => b.tabs.hasWebContents(wcId));
+    const tabId = browser?.tabs.tabIdForWebContents(wcId);
+    if (!browser || tabId === undefined || typeof state?.playing !== 'boolean') return;
     const text = (v: unknown) => typeof v === 'string' ? v.slice(0, 256) : '';
-    browser.tabs.media.report(id, { playing: state.playing, title: text(state.title), artist: text(state.artist) });
+    browser.tabs.reportMedia(tabId, { playing: state.playing, title: text(state.title), artist: text(state.artist) });
   });
 
   ipcMain.on('nyx:command', (event, action: keyof Actions, arg, forward, next) => {
@@ -65,6 +66,15 @@ export function installIPC(windows: Set<Browser>) {
         if (typeof arg !== 'boolean') return;
         p.settings.closeToTrayWhilePlaying = arg;
         p.save();
+        break;
+      case 'memorySaver':
+        if (typeof arg !== 'boolean') return;
+        p.settings.memorySaver = arg;
+        p.save();
+        if (arg) t.sweepIdleTabs();
+        break;
+      case 'sleepIdle':
+        t.sleepIdleTabsNow();
         break;
       case 'engine':
         if (arg !== 'Google' && arg !== 'DuckDuckGo') return;

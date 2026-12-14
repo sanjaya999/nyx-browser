@@ -21,7 +21,7 @@ if (!app.requestSingleInstanceLock()) {
     app.setAppUserModelId('com.nyx.browser');
     const profile = new Storage(app.getPath('userData'));
     const shields = new NyxBlockingContext(id => {
-      for (const b of windows) if (b.tabs.tabs.has(id)) b.refresh();
+      for (const b of windows) if (b.tabs.hasWebContents(id)) b.refresh();
     });
     shields.attach(session.defaultSession, profile);
     installIPC(windows);

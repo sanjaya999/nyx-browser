@@ -5,19 +5,21 @@ type MediaCommand = 'toggle' | 'previous' | 'next';
 interface Entry { url: string; title: string }
 interface TabInfo extends Entry {
   id: number; icon: string; muted: boolean; audible: boolean; loading: boolean;
-  back: boolean; forward: boolean; blocked: number; error: string;
+  back: boolean; forward: boolean; blocked: number; error: string; sleeping: boolean;
 }
 interface MediaState { playing: boolean; title: string; artist: string }
 interface DownloadInfo { id: number; name: string; received: number; total: number; status: string }
 interface BrowserState {
   tabs: TabInfo[]; active: number; private: boolean; panel: Panel | null;
-  find: boolean; matches: string; mode: Mode; keepAlive: boolean; tray: boolean; engine: Engine;
+  find: boolean; matches: string; mode: Mode; keepAlive: boolean; tray: boolean;
+  memorySaver: boolean; sleepingCount: number; engine: Engine;
   player?: MediaState & { id: number }; bookmarks: Entry[]; history: Entry[]; downloads: DownloadInfo[];
 }
 interface Actions {
   new: []; switch: [number]; close: [number]; mute: [number]; reopen: []; private: [];
   navigate: [string]; back: []; forward: []; reload: []; bookmark: []; remove: [string]; clear: [];
-  panel: [Panel | null]; mode: [Mode]; keepAlive: [boolean]; tray: [boolean]; engine: [Engine];
+  panel: [Panel | null]; mode: [Mode]; keepAlive: [boolean]; tray: [boolean];
+  memorySaver: [boolean]; sleepIdle: []; engine: [Engine];
   find: [boolean]; search: [string, boolean, boolean]; media: [MediaCommand];
   cancel: [number]; reveal: [number]; ready: [];
 }

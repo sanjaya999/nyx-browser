@@ -49,6 +49,7 @@ class TabAdapter(
                 ContextCompat.getColor(binding.root.context, R.color.nyx_border)
             }
             binding.cardTab.strokeColor = strokeColor
+            binding.root.alpha = if (tab.isHibernated) 0.65f else 1.0f
 
             binding.root.setOnClickListener { onSelectTab(tab.id) }
             binding.btnCloseTab.setOnClickListener { onCloseTab(tab.id) }

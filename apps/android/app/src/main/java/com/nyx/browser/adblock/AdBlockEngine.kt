@@ -25,20 +25,25 @@ class CompiledRuleset(
     val httpsFirstRules: HttpsFirstRules
 ) {
     companion object {
+        private fun exactHashCapacity(expectedSize: Int): Int {
+            if (expectedSize <= 0) return 0
+            return (expectedSize / 0.75f).toInt() + 1
+        }
+
         fun compile(raw: AndroidRulesetV1): CompiledRuleset {
-            val blocked = HashSet<String>(raw.blockedDomains.size * 2)
+            val blocked = HashSet<String>(exactHashCapacity(raw.blockedDomains.size))
             for (d in raw.blockedDomains) {
                 val n = DomainUtils.normalizeHost(d)
                 if (n.isNotEmpty()) blocked.add(n)
             }
 
-            val exceptions = HashSet<String>(raw.exceptionDomains.size * 2)
+            val exceptions = HashSet<String>(exactHashCapacity(raw.exceptionDomains.size))
             for (d in raw.exceptionDomains) {
                 val n = DomainUtils.normalizeHost(d)
                 if (n.isNotEmpty()) exceptions.add(n)
             }
 
-            val tokenMap = HashMap<String, MutableList<UrlRule>>()
+            val tokenMap = HashMap<String, ArrayList<UrlRule>>(exactHashCapacity(raw.urlRules.size))
             val fallback = ArrayList<UrlRule>()
             for (rule in raw.urlRules) {
                 val normalizedRule = rule.copy(
@@ -50,13 +55,17 @@ class CompiledRuleset(
                 )
                 val token = normalizedRule.token.ifEmpty { extractBestToken(normalizedRule.pattern) }
                 if (token.length >= 3) {
-                    tokenMap.getOrPut(token) { ArrayList() }.add(normalizedRule)
+                    tokenMap.getOrPut(token) { ArrayList(2) }.add(normalizedRule)
                 } else {
                     fallback.add(normalizedRule)
                 }
             }
+            for (bucket in tokenMap.values) {
+                bucket.trimToSize()
+            }
+            fallback.trimToSize()
 
-            val cosmeticByDomain = HashMap<String, CosmeticDomainRules>(raw.cosmeticByDomain.size * 2)
+            val cosmeticByDomain = HashMap<String, CosmeticDomainRules>(exactHashCapacity(raw.cosmeticByDomain.size))
             for ((domain, rules) in raw.cosmeticByDomain) {
                 val n = DomainUtils.normalizeHost(domain)
                 if (n.isNotEmpty()) cosmeticByDomain[n] = rules
@@ -68,7 +77,7 @@ class CompiledRuleset(
                 exceptionDomains = exceptions,
                 tokenIndex = tokenMap,
                 fallbackUrlRules = fallback,
-                cosmeticGlobal = raw.cosmeticGlobal,
+                cosmeticGlobal = ArrayList(raw.cosmeticGlobal),
                 cosmeticByDomain = cosmeticByDomain,
                 urlCleanerRules = raw.urlCleaner,
                 httpsFirstRules = raw.httpsFirst

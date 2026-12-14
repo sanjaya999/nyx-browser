@@ -87,7 +87,8 @@ export class Browser {
       const state: BrowserState = {
         active: t.active, tabs: t.list(), private: this.incognito, panel: t.panel,
         find: t.find, matches: t.matches, mode: p.mode(hostname(t.current.url)),
-        keepAlive: p.settings.keepAlive, tray: p.settings.closeToTrayWhilePlaying, engine: p.settings.engine,
+        keepAlive: p.settings.keepAlive, tray: p.settings.closeToTrayWhilePlaying,
+        memorySaver: p.settings.memorySaver, sleepingCount: t.sleepingCount(), engine: p.settings.engine,
         player: t.media.player, bookmarks: p.bookmarks,
         history: t.panel === 'history' ? p.history : [],
         downloads: t.panel === 'downloads' ? this.downloads.list() : [],

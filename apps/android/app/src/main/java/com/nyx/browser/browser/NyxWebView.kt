@@ -50,13 +50,19 @@ class NyxWebView(appContext: Context) : WebView(MutableContextWrapper(appContext
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
     }
 
-    fun setAudiblePriority(audible: Boolean) {
-        if (audible) {
+    fun updateRendererPriority(isActive: Boolean, isAudible: Boolean) {
+        if (isActive || isAudible) {
             setRendererPriorityPolicy(RENDERER_PRIORITY_IMPORTANT, false)
-            settings.mediaPlaybackRequiresUserGesture = false
+            if (isAudible) {
+                settings.mediaPlaybackRequiresUserGesture = false
+            }
         } else {
-            setRendererPriorityPolicy(RENDERER_PRIORITY_BOUND, true)
+            setRendererPriorityPolicy(RENDERER_PRIORITY_WAIVED, true)
         }
+    }
+
+    fun setAudiblePriority(audible: Boolean) {
+        updateRendererPriority(isActive = false, isAudible = audible)
     }
 
     fun attachBaseContextForActivity(context: Context) {

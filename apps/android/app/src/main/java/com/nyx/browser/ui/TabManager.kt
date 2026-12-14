@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import androidx.webkit.WebViewCompat
@@ -26,13 +27,15 @@ import java.util.UUID
 
 data class BrowserTab(
     val id: String,
-    val webView: NyxWebView,
+    @Volatile var webView: NyxWebView?,
     @Volatile var url: String = TabManager.DEFAULT_HOME_URL,
     @Volatile var title: String = "New Tab",
     @Volatile var progress: Int = 100,
     @Volatile var isLoading: Boolean = false,
     @Volatile var blockedCount: Int = 0,
-    @Volatile var mediaState: MediaState = MediaState(tabId = id)
+    @Volatile var mediaState: MediaState = MediaState(tabId = id),
+    @Volatile var lastActiveAtMs: Long = System.currentTimeMillis(),
+    @Volatile var isHibernated: Boolean = false
 ) {
     val isAudible: Boolean
         get() = mediaState.playing
@@ -65,21 +68,205 @@ class TabManager(
 
     fun ensureAtLeastOneTab(): BrowserTab {
         val existing = getActiveTab()
-        if (existing != null) return existing
+        if (existing != null) {
+            if (existing.isHibernated || existing.webView == null) {
+                wakeTab(existing)
+                emitState()
+            }
+            return existing
+        }
         return createTab(DEFAULT_HOME_URL, select = true)
     }
 
     fun createTab(initialUrl: String = DEFAULT_HOME_URL, select: Boolean = true): BrowserTab {
+        val now = System.currentTimeMillis()
         val tabId = UUID.randomUUID().toString()
+        val tab = BrowserTab(
+            id = tabId,
+            webView = null,
+            url = initialUrl,
+            lastActiveAtMs = now,
+            isHibernated = false
+        )
+        tab.webView = createConfiguredWebView(tab)
+
+        tabs.add(tab)
+        if (select || activeTabId == null) {
+            getActiveTab()?.let { prev ->
+                if (prev.id != tabId) prev.lastActiveAtMs = now
+            }
+            activeTabId = tabId
+        }
+
+        loadUrlInTab(tab, initialUrl)
+        enforceLiveWebViewLimit()
+        updateAllRendererPriorities()
+        emitState()
+        return tab
+    }
+
+    fun selectTab(tabId: String) {
+        val target = findTab(tabId) ?: return
+        val now = System.currentTimeMillis()
+        getActiveTab()?.let { prev ->
+            if (prev.id != tabId) prev.lastActiveAtMs = now
+        }
+        activeTabId = tabId
+        target.lastActiveAtMs = now
+        if (target.isHibernated || target.webView == null) {
+            wakeTab(target)
+        }
+        enforceLiveWebViewLimit()
+        updateAllRendererPriorities()
+        emitState()
+    }
+
+    fun wakeTab(tab: BrowserTab): NyxWebView {
+        tab.webView?.let { existing ->
+            tab.isHibernated = false
+            return existing
+        }
+        val webView = createConfiguredWebView(tab)
+        tab.webView = webView
+        tab.isHibernated = false
+        tab.lastActiveAtMs = System.currentTimeMillis()
+        webView.updateRendererPriority(isActive = tab.id == activeTabId, isAudible = tab.isAudible)
+        webView.loadUrl(tab.url)
+        return webView
+    }
+
+    fun closeTab(tabId: String) {
+        val index = tabs.indexOfFirst { it.id == tabId }
+        if (index == -1) return
+        val tab = tabs.removeAt(index)
+        adBlockEngine.removeTabCounter(tabId)
+
+        destroyWebView(tab)
+
+        if (activeMediaTabId == tabId) {
+            activeMediaTabId = tabs.firstOrNull { it.isAudible }?.id
+            if (activeMediaTabId == null) {
+                MediaPlaybackService.stop(appContext)
+            }
+        }
+
+        if (activeTabId == tabId) {
+            activeTabId = when {
+                tabs.isEmpty() -> null
+                index < tabs.size -> tabs[index].id
+                else -> tabs.last().id
+            }
+        }
+
+        if (tabs.isEmpty()) {
+            createTab(DEFAULT_HOME_URL, select = true)
+        } else {
+            getActiveTab()?.let { nextActive ->
+                nextActive.lastActiveAtMs = System.currentTimeMillis()
+                if (nextActive.isHibernated || nextActive.webView == null) {
+                    wakeTab(nextActive)
+                }
+            }
+            updateAllRendererPriorities()
+            emitState()
+        }
+    }
+
+    fun trimMemory(level: Int) {
+        mainHandler.post {
+            val candidates = snapshotMemoryCandidates()
+            val toHibernate = MemoryTrimPolicy.selectForTrimMemory(
+                tabs = candidates,
+                level = level,
+                maxLiveWebViews = MAX_LIVE_WEBVIEWS
+            )
+            var changed = false
+            for (id in toHibernate) {
+                val tab = findTab(id) ?: continue
+                if (hibernateTab(tab)) {
+                    changed = true
+                }
+            }
+
+            if (MemoryTrimPolicy.shouldClearRamCache(level)) {
+                for (tab in tabs) {
+                    if (tab.isAudible) continue
+                    // includeDiskFiles = false trims RAM cache only, preserving disk cache, cookies & logins.
+                    tab.webView?.clearCache(false)
+                }
+            }
+
+            updateAllRendererPriorities()
+            if (changed) emitState()
+        }
+    }
+
+    fun getActiveTab(): BrowserTab? = activeTabId?.let { findTab(it) }
+
+    fun getAudibleTab(): BrowserTab? {
+        activeMediaTabId?.let { id ->
+            findTab(id)?.takeIf { it.mediaState.hasMedia }?.let { return it }
+        }
+        return tabs.firstOrNull { it.isAudible }
+    }
+
+    fun hasAnyAudibleTab(): Boolean = tabs.any { it.isAudible }
+
+    fun getAllTabs(): List<BrowserTab> = tabs.toList()
+
+    fun loadInputInActiveTab(rawInput: String) {
+        val tab = ensureAtLeastOneTab()
+        val resolved = resolveUserInput(rawInput)
+        loadUrlInTab(tab, resolved)
+    }
+
+    fun loadUrlInTab(tab: BrowserTab, rawUrl: String) {
+        val cleaned = urlCleaner.clean(rawUrl)
+        val upgraded = httpsFirstController.maybeUpgrade(cleaned)
+        tab.url = upgraded
+        val webView = tab.webView ?: createConfiguredWebView(tab).also {
+            tab.webView = it
+            tab.isHibernated = false
+        }
+        webView.loadUrl(upgraded)
+        emitState()
+    }
+
+    fun setBackgroundAudioEnabled(enabled: Boolean) {
+        shieldsStore.setBackgroundAudioEnabled(enabled)
+        for (tab in tabs) {
+            tab.webView?.keepAliveInBackground = enabled
+        }
+        if (!enabled) {
+            MediaPlaybackService.stop(appContext)
+        }
+    }
+
+    fun incrementActiveTabBlockedCount() {
+        val active = getActiveTab() ?: return
+        val count = adBlockEngine.incrementBlockedCount(active.id)
+        mainHandler.post {
+            active.blockedCount = count
+            emitState()
+        }
+    }
+
+    fun sendMediaControl(command: String, targetTabId: String? = null) {
+        mainHandler.post {
+            val tab = targetTabId?.let { findTab(it) } ?: getAudibleTab() ?: getActiveTab() ?: return@post
+            val safeCmd = command.replace("'", "")
+            tab.webView?.evaluateJavascript(
+                "if(window.__nyxMediaControl){window.__nyxMediaControl('$safeCmd');}",
+                null
+            )
+        }
+    }
+
+    private fun createConfiguredWebView(tab: BrowserTab): NyxWebView {
+        val tabId = tab.id
         val webView = NyxWebView(appContext).apply {
             keepAliveInBackground = shieldsStore.isBackgroundAudioEnabled()
         }
-
-        val tab = BrowserTab(
-            id = tabId,
-            webView = webView,
-            url = initialUrl
-        )
 
         injectableScripts.installOnWebView(webView)
         installMediaBridge(tabId, webView)
@@ -144,108 +331,63 @@ class TabManager(
             }
         )
 
-        tabs.add(tab)
-        if (select || activeTabId == null) {
-            activeTabId = tabId
-        }
-
-        loadUrlInTab(tab, initialUrl)
-        emitState()
-        return tab
+        return webView
     }
 
-    fun selectTab(tabId: String) {
-        if (tabs.any { it.id == tabId }) {
-            activeTabId = tabId
-            emitState()
+    private fun hibernateTab(tab: BrowserTab): Boolean {
+        if (tab.isHibernated) return false
+        if (tab.id == activeTabId || tab.isAudible) return false
+        val wv = tab.webView
+        if (wv == null) {
+            tab.isHibernated = true
+            return false
         }
+        destroyWebView(tab)
+        tab.isHibernated = true
+        tab.isLoading = false
+        tab.progress = 100
+        return true
     }
 
-    fun closeTab(tabId: String) {
-        val index = tabs.indexOfFirst { it.id == tabId }
-        if (index == -1) return
-        val tab = tabs.removeAt(index)
-        adBlockEngine.removeTabCounter(tabId)
+    private fun destroyWebView(tab: BrowserTab) {
+        val wv = tab.webView ?: return
+        tab.webView = null
+        (wv.parent as? ViewGroup)?.removeView(wv)
+        wv.detachActivityContext()
+        wv.stopLoading()
+        wv.loadUrl("about:blank")
+        wv.destroy()
+    }
 
-        tab.webView.stopLoading()
-        tab.webView.loadUrl("about:blank")
-        tab.webView.destroy()
-
-        if (activeMediaTabId == tabId) {
-            activeMediaTabId = tabs.firstOrNull { it.isAudible }?.id
-            if (activeMediaTabId == null) {
-                MediaPlaybackService.stop(appContext)
-            }
-        }
-
-        if (activeTabId == tabId) {
-            activeTabId = when {
-                tabs.isEmpty() -> null
-                index < tabs.size -> tabs[index].id
-                else -> tabs.last().id
-            }
-        }
-
-        if (tabs.isEmpty()) {
-            createTab(DEFAULT_HOME_URL, select = true)
-        } else {
-            emitState()
+    private fun enforceLiveWebViewLimit() {
+        val toHibernate = MemoryTrimPolicy.selectForLiveLimit(
+            tabs = snapshotMemoryCandidates(),
+            maxLiveWebViews = MAX_LIVE_WEBVIEWS
+        )
+        for (id in toHibernate) {
+            val tab = findTab(id) ?: continue
+            hibernateTab(tab)
         }
     }
 
-    fun getActiveTab(): BrowserTab? = activeTabId?.let { findTab(it) }
-
-    fun getAudibleTab(): BrowserTab? {
-        activeMediaTabId?.let { id ->
-            findTab(id)?.takeIf { it.mediaState.hasMedia }?.let { return it }
+    private fun snapshotMemoryCandidates(): List<TabMemoryCandidate> {
+        return tabs.map { tab ->
+            TabMemoryCandidate(
+                id = tab.id,
+                isActive = tab.id == activeTabId,
+                isAudible = tab.isAudible,
+                isHibernated = tab.isHibernated || tab.webView == null,
+                lastActiveAtMs = tab.lastActiveAtMs
+            )
         }
-        return tabs.firstOrNull { it.isAudible }
     }
 
-    fun hasAnyAudibleTab(): Boolean = tabs.any { it.isAudible }
-
-    fun getAllTabs(): List<BrowserTab> = tabs.toList()
-
-    fun loadInputInActiveTab(rawInput: String) {
-        val tab = ensureAtLeastOneTab()
-        val resolved = resolveUserInput(rawInput)
-        loadUrlInTab(tab, resolved)
-    }
-
-    fun loadUrlInTab(tab: BrowserTab, rawUrl: String) {
-        val cleaned = urlCleaner.clean(rawUrl)
-        val upgraded = httpsFirstController.maybeUpgrade(cleaned)
-        tab.url = upgraded
-        tab.webView.loadUrl(upgraded)
-        emitState()
-    }
-
-    fun setBackgroundAudioEnabled(enabled: Boolean) {
-        shieldsStore.setBackgroundAudioEnabled(enabled)
+    private fun updateAllRendererPriorities() {
         for (tab in tabs) {
-            tab.webView.keepAliveInBackground = enabled
-        }
-        if (!enabled) {
-            MediaPlaybackService.stop(appContext)
-        }
-    }
-
-    fun incrementActiveTabBlockedCount() {
-        val active = getActiveTab() ?: return
-        val count = adBlockEngine.incrementBlockedCount(active.id)
-        mainHandler.post {
-            active.blockedCount = count
-            emitState()
-        }
-    }
-
-    fun sendMediaControl(command: String, targetTabId: String? = null) {
-        mainHandler.post {
-            val tab = targetTabId?.let { findTab(it) } ?: getAudibleTab() ?: getActiveTab() ?: return@post
-            val safeCmd = command.replace("'", "")
-            tab.webView.evaluateJavascript(
-                "if(window.__nyxMediaControl){window.__nyxMediaControl('$safeCmd');}",
-                null
+            val wv = tab.webView ?: continue
+            wv.updateRendererPriority(
+                isActive = tab.id == activeTabId,
+                isAudible = tab.isAudible
             )
         }
     }
@@ -278,7 +420,10 @@ class TabManager(
         mainHandler.post {
             val tab = findTab(tabId) ?: return@post
             tab.mediaState = parsed
-            tab.webView.setAudiblePriority(parsed.playing)
+            tab.webView?.updateRendererPriority(
+                isActive = tab.id == activeTabId,
+                isAudible = parsed.playing
+            )
 
             if (parsed.playing) {
                 activeMediaTabId = tabId
@@ -311,6 +456,7 @@ class TabManager(
 
     companion object {
         const val DEFAULT_HOME_URL = "https://duckduckgo.com"
+        const val MAX_LIVE_WEBVIEWS = MemoryTrimPolicy.MAX_LIVE_WEBVIEWS
 
         fun resolveUserInput(input: String): String {
             val trimmed = input.trim()

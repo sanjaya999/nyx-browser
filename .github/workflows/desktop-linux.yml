@@ -2,7 +2,7 @@ name: Desktop Linux (Debian .deb & AppImage)
 
 on:
   push:
-    branches: [main]
+    branches: [main, staging]
   pull_request:
     branches: [main]
   workflow_dispatch:
