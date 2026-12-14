@@ -1,0 +1,25 @@
+{
+  "name": "nyx-browser",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Nyx Browser — Fast multi-platform Chromium browser (Linux, Windows, Android) with strict Brave/uBlock-Origin-grade ad blocking and rock-solid background music playback.",
+  "workspaces": [
+    "packages/*",
+    "apps/desktop"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "build:core": "npm --workspace=@nyx/adblock-core run build",
+    "build:rules": "npm --workspace=@nyx/adblock-core run build:bundle",
+    "test:core": "npm --workspace=@nyx/adblock-core run test",
+    "build:desktop": "npm --workspace=@nyx/desktop run build",
+    "test:desktop": "npm --workspace=@nyx/desktop run test",
+    "typecheck:desktop": "npm --workspace=@nyx/desktop run typecheck",
+    "sync:android": "node packages/adblock-core/scripts/sync-android.mjs"
+  },
+  "overrides": {
+    "@ghostery/adblocker": "2.20.3"
+  }
+}

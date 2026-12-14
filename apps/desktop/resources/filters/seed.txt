@@ -1,0 +1,11 @@
+||doubleclick.net^
+||googlesyndication.com^
+||googleadservices.com^
+||google-analytics.com^
+||adservice.google.com^
+||adsystem.com^
+||scorecardresearch.com^
+||facebook.com/tr^
+||youtube.com/api/stats/ads
+youtube.com##ytd-ad-slot-renderer
+youtube.com##ytd-promoted-sparkles-web-renderer

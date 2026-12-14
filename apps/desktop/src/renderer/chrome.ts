@@ -1,0 +1,220 @@
+// Classic script: no imports or CommonJS globals in the shell.
+(() => {
+  const { send, subscribe, focusAddress } = window.nyxChrome;
+  const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
+  const btn = (id: string) => $<HTMLButtonElement>('#' + id);
+  const field = (id: string) => $<HTMLInputElement>('#' + id);
+  const url = field('url'), query = field('query'), filter = field('filter');
+  const paths: Record<string, string> = {
+    plus: 'M5 12h14M12 5v14', close: 'M6 6l12 12M18 6 6 18',
+    back: 'M20 12H4m7-7-7 7 7 7', forward: 'M4 12h16m-7-7 7 7-7 7',
+    reload: 'M20 10a8 8 0 1 0 0 5M20 4v6h-6',
+    restore: 'M3 11a9 9 0 1 1 2 7M3 5v6h6M12 8v8m-4-4h8',
+    lock: 'M5 10h14v11H5zM8 10V7a4 4 0 0 1 8 0v3M12 15v2',
+    search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6',
+    star: 'M12 2l3.1 6.4 7 1-5 5 1.2 7-6.3-3.3-6.3 3.3 1.2-7-5-5 7-1Z',
+    shields: 'M12 2 3 6v5q0 7 9 11 9-4 9-11V6ZM8 12l3 3 5-6',
+    bookmarks: 'M6 3h12v18l-6-4-6 4Z', history: 'M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v6l4 2',
+    downloads: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
+    mask: 'M2 8q10 5 20 0-1 15-10 8Q3 23 2 8ZM6 13l2 1m8 0 2-1',
+    sound: 'M3 9h4l5-5v16l-5-5H3ZM16 9q3 3 0 6M19 6q6 6 0 12',
+    muted: 'M3 9h4l5-5v16l-5-5H3ZM16 9l6 6m0-6-6 6',
+    music: 'M9 18V6l12-3v12M9 18a3 3 0 1 1-3-3h3M21 15a3 3 0 1 1-3-3h3',
+    play: 'M7 4v16l13-8Z', pause: 'M8 5v14M16 5v14',
+    previous: 'M5 5v14M19 5v14L8 12Z', next: 'M19 5v14M5 5v14l11-7Z',
+    up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6',
+    moon: 'M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z',
+  };
+  function icon(name: string) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    const path = document.createElementNS(ns, 'path');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '1.8');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    path.setAttribute('fill', 'inherit');
+    svg.setAttribute('fill', 'none');
+    path.setAttribute('d', paths[name]);
+    svg.append(path);
+    return svg;
+  }
+  function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = '', cls = '') {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    el.className = cls;
+    return el;
+  }
+  function button(label: string, click: () => void, glyph?: string) {
+    const el = node('button', glyph ? '' : label);
+    if (glyph) el.append(icon(glyph));
+    el.title = label;
+    el.onclick = e => { e.stopPropagation(); click(); };
+    return el;
+  }
+  document.querySelectorAll<HTMLElement>('[data-icon]').forEach(el => el.prepend(icon(el.dataset.icon!)));
+  let state: BrowserState;
+  let active: TabInfo;
+  let lastTabs = '';
+  let lastPanel = '';
+  const panels: Panel[] = ['shields', 'bookmarks', 'history', 'downloads'];
+  for (const panel of panels) btn(panel).onclick = () => send('panel', state.panel === panel ? null : panel);
+  for (const id of ['new','private','reopen','back','forward','reload','bookmark'] as const)
+    btn(id).onclick = () => send(id);
+  for (const id of ['previous','toggle','next'] as const) btn(id).onclick = () => send('media', id);
+  btn('retry').onclick = () => send('reload');
+  btn('jump').onclick = () => send('switch', state.player!.id);
+  btn('mute').onclick = () => send('mute', state.player!.id);
+  btn('find').onclick = () => send('find', !state.find);
+  btn('done').onclick = () => send('find', false);
+  btn('dismiss').onclick = () => send('panel', null);
+  btn('up').onclick = () => send('search', query.value, false, true);
+  btn('down').onclick = () => send('search', query.value, true, true);
+  query.oninput = () => send('search', query.value, true, false);
+  query.onkeydown = e => { if (e.key === 'Enter') send('search', query.value, !e.shiftKey, true); };
+  const displayURL = () => active.url.startsWith('nyx:') ? '' : active.url;
+  url.onfocus = () => url.select();
+  url.onblur = () => { if (active) url.value = displayURL(); };
+  url.onkeydown = e => {
+    if (e.key === 'Enter') { send('navigate', url.value); url.blur(); }
+    if (e.key === 'Escape') { url.value = displayURL(); url.select(); }
+  };
+  focusAddress(() => { url.focus(); url.select(); });
+
+  function tabElement(tab: TabInfo) {
+    const el = node('div', '', 'tab' + (tab.id === state.active ? ' active' : ''));
+    el.onclick = () => send('switch', tab.id);
+    el.onauxclick = e => { if (e.button === 1) send('close', tab.id); };
+    el.title = tab.url;
+    if (tab.icon.startsWith('https://')) {
+      const img = node('img');
+      img.referrerPolicy = 'no-referrer';
+      img.src = tab.icon;
+      img.onerror = () => img.replaceWith(icon('moon'));
+      el.append(img);
+    } else el.append(icon('moon'));
+    el.append(node('span', tab.error || tab.title));
+    if (tab.audible || tab.muted || state.player?.id === tab.id)
+      el.append(button(tab.muted ? 'Unmute' : 'Mute', () => send('mute', tab.id), tab.muted ? 'muted' : 'sound'));
+    el.append(button('Close tab', () => send('close', tab.id), 'close'));
+    return el;
+  }
+
+  function checkbox(text: string, checked: boolean, set: (value: boolean) => void) {
+    const label = node('label', text);
+    const input = node('input');
+    input.type = 'checkbox';
+    input.checked = checked;
+    input.onchange = () => set(input.checked);
+    label.append(input);
+    return label;
+  }
+
+  function drawPanel() {
+    const panel = state.panel;
+    $('aside').hidden = !panel;
+    if (!panel) return;
+    $('h2').textContent = panel[0].toUpperCase() + panel.slice(1);
+    const items = $('#items');
+    items.replaceChildren();
+    filter.hidden = panel === 'shields';
+    if (panel === 'shields') {
+      if (/^https?:/.test(active.url)) {
+        items.append(node('h3', new URL(active.url).hostname), node('div', active.blocked + ' blocked in this tab', 'metric'));
+        const group = node('div', '', 'segments');
+        for (const mode of ['strict','standard','off'] as const) {
+          const b = button(mode[0].toUpperCase() + mode.slice(1), () => send('mode', mode));
+          b.classList.toggle('selected', state.mode === mode);
+          group.append(b);
+        }
+        items.append(group, node('p', 'Strict adds CNAME checks and YouTube ad filtering.'),
+          checkbox('Allowlist this site', state.mode === 'off', checked => send('mode', checked ? 'off' : 'strict')));
+      } else items.append(node('p', 'Open a website to change its Shields settings.'));
+      items.append(checkbox('Keep background audio alive', state.keepAlive, v => send('keepAlive', v)),
+        checkbox('Close to tray while playing', state.tray, v => send('tray', v)));
+      const engines = node('select');
+      for (const engine of ['DuckDuckGo','Google']) engines.append(new Option(engine, engine));
+      engines.value = state.engine;
+      engines.onchange = () => send('engine', engines.value as Engine);
+      const label = node('label', 'Search engine');
+      label.append(engines);
+      items.append(label);
+      return;
+    }
+    const includes = (text: string) => text.toLowerCase().includes(filter.value.toLowerCase());
+    if (panel === 'downloads') {
+      for (const d of state.downloads.filter(d => includes(d.name))) {
+        const row = node('div', '', 'row');
+        const name = node('div', d.name, 'item');
+        const size = (v: number) => (v / 1048576).toFixed(1) + ' MB';
+        name.append(node('small', d.status + ' · ' + size(d.received) + (d.total > 0 ? ' / ' + size(d.total) : '')));
+        row.append(name);
+        if (d.status === 'completed') row.append(button('Show', () => send('reveal', d.id)));
+        if (d.status === 'progressing') row.append(button('Cancel', () => send('cancel', d.id)));
+        items.append(row);
+      }
+    } else {
+      if (panel === 'history' && state.history.length) items.append(button('Clear history', () => send('clear')));
+      for (const entry of state[panel].filter(e => includes(e.title + ' ' + e.url))) {
+        const row = node('div', '', 'row');
+        const open = button(entry.title, () => send('navigate', entry.url));
+        open.className = 'item';
+        open.append(node('small', entry.url));
+        row.append(open);
+        if (panel === 'bookmarks') row.append(button('Remove', () => send('remove', entry.url), 'close'));
+        items.append(row);
+      }
+    }
+    if (!items.querySelector('.row')) items.append(node('p', filter.value ? 'No results' : 'No ' + panel + ' yet'));
+  }
+
+  filter.oninput = drawPanel;
+  subscribe(next => {
+    const switched = state?.active !== next.active;
+    const finding = !state?.find && next.find;
+    if (state?.panel !== next.panel) filter.value = '';
+    state = next;
+    active = state.tabs.find(t => t.id === state.active)!;
+    const tabsKey = JSON.stringify([state.active, state.player?.id,
+      state.tabs.map(t => [t.id, t.title, t.url, t.icon, t.error, t.audible, t.muted])]);
+    if (lastTabs !== tabsKey) {
+      lastTabs = tabsKey;
+      $('#tabs').replaceChildren(...state.tabs.map(tabElement));
+    }
+    if (switched) $('.tab.active').scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (switched || document.activeElement !== url) url.value = displayURL();
+    url.placeholder = 'Search ' + state.engine + ' or enter address';
+    $('main').hidden = !active.error;
+    $('#reason').textContent = active.error;
+    $('#security').replaceChildren(icon(active.url.startsWith('https:') && !active.loading && !active.error ? 'lock' : 'search'));
+    btn('private').classList.toggle('selected', state.private);
+    btn('back').disabled = !active.back;
+    btn('forward').disabled = !active.forward;
+    btn('reload').replaceChildren(icon(active.loading ? 'close' : 'reload'));
+    btn('reload').title = active.loading ? 'Stop' : 'Reload';
+    btn('bookmark').classList.toggle('selected', state.bookmarks.some(e => e.url === active.url));
+    $('#count').textContent = active.blocked ? String(active.blocked) : '';
+    for (const panel of panels) btn(panel).classList.toggle('selected', panel === state.panel);
+    $('#player').hidden = !state.player;
+    if (state.player) {
+      const player = state.player;
+      const owner = state.tabs.find(t => t.id === player.id);
+      $('#jump strong').textContent = player.title || owner?.title || 'Audio';
+      $('#jump small').textContent = player.artist;
+      btn('toggle').replaceChildren(icon(player.playing ? 'pause' : 'play'));
+      btn('mute').replaceChildren(icon(owner?.muted ? 'muted' : 'sound'));
+    }
+    $('#finder').hidden = !state.find;
+    $('#matches').textContent = state.matches;
+    if (finding) { query.value = ''; query.focus(); }
+    const panelKey = JSON.stringify([state.panel, state.panel === 'shields'
+      ? [active.url, active.blocked, state.mode, state.keepAlive, state.tray, state.engine]
+      : state.panel && state[state.panel]]);
+    if (panelKey !== lastPanel) {
+      lastPanel = panelKey;
+      drawPanel();
+    }
+  });
+  send('ready');
+})();

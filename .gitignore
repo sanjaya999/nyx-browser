@@ -1,0 +1,27 @@
+node_modules/
+dist/
+release/
+out/
+coverage/
+.vite/
+*.log
+.DS_Store
+Thumbs.db
+
+# Adblock generated bundles (rebuilt in CI or via npm run build:rules)
+packages/adblock-core/dist/
+apps/desktop/resources/filters/desktop-ghostery.bin
+apps/desktop/resources/filters/lists/
+apps/android/app/src/main/assets/adblock/ruleset.v1.json
+
+# Android / Gradle
+apps/android/.gradle/
+apps/android/build/
+apps/android/app/build/
+apps/android/local.properties
+apps/android/*.iml
+apps/android/.idea/
+*.apk
+*.aab
+*.keystore
+*.jks

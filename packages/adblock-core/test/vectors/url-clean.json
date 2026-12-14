@@ -1,0 +1,31 @@
+{
+  "description": "cleanUrl(input, rules/tracking-params.json) — shared by TS (vitest), Kotlin (Android) and Electron tests.",
+  "version": 1,
+  "cases": [
+    { "name": "utm_* removed, other params kept", "input": "https://example.com/page?utm_source=news&utm_medium=email&id=42", "expected": "https://example.com/page?id=42", "removed": ["utm_source", "utm_medium"] },
+    { "name": "query dropped when only tracking params", "input": "https://example.com/?utm_source=x", "expected": "https://example.com/", "removed": ["utm_source"] },
+    { "name": "fbclid removed", "input": "https://example.com/a?fbclid=IwAR123abc", "expected": "https://example.com/a", "removed": ["fbclid"] },
+    { "name": "gclid removed, remaining order preserved", "input": "https://shop.example.com/p?b=2&gclid=abc&a=1", "expected": "https://shop.example.com/p?b=2&a=1", "removed": ["gclid"] },
+    { "name": "youtu.be si removed", "input": "https://youtu.be/dQw4w9WgXcQ?si=abcDEF123", "expected": "https://youtu.be/dQw4w9WgXcQ", "removed": ["si"] },
+    { "name": "youtube pp removed, v and t kept", "input": "https://www.youtube.com/watch?v=dQw4w9WgXcQ&pp=ygUEdGVzdA%3D%3D&t=42s", "expected": "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s", "removed": ["pp"] },
+    { "name": "music.youtube.com si removed", "input": "https://music.youtube.com/watch?v=abc123&si=xyz", "expected": "https://music.youtube.com/watch?v=abc123", "removed": ["si"] },
+    { "name": "m.youtube.com feature removed via youtube.com scope", "input": "https://m.youtube.com/watch?v=abc123&feature=share", "expected": "https://m.youtube.com/watch?v=abc123", "removed": ["feature"] },
+    { "name": "scoped si NOT removed on unrelated host", "input": "https://example.com/?si=1", "expected": "https://example.com/?si=1", "removed": [] },
+    { "name": "scoped params never leak to lookalike registrable domain", "input": "https://notyoutube.com/watch?v=1&si=2", "expected": "https://notyoutube.com/watch?v=1&si=2", "removed": [] },
+    { "name": "exceptHosts: accounts.google.com untouched", "input": "https://accounts.google.com/signin?utm_source=x&gclid=y", "expected": "https://accounts.google.com/signin?utm_source=x&gclid=y", "removed": [] },
+    { "name": "exceptHosts: ads.google.com keeps gclid", "input": "https://ads.google.com/aw/overview?gclid=abc&ocid=1", "expected": "https://ads.google.com/aw/overview?gclid=abc&ocid=1", "removed": [] },
+    { "name": "fragment preserved", "input": "https://example.com/doc?utm_campaign=spring&page=2#section-3", "expected": "https://example.com/doc?page=2#section-3", "removed": ["utm_campaign"] },
+    { "name": "params inside fragment are not touched", "input": "https://example.com/#/route?utm_source=x", "expected": "https://example.com/#/route?utm_source=x", "removed": [] },
+    { "name": "unchanged URL returned byte-for-byte", "input": "https://example.com/search?q=nyx+browser&lang=en", "expected": "https://example.com/search?q=nyx+browser&lang=en", "removed": [] },
+    { "name": "case-insensitive matching", "input": "https://example.com/?UTM_Source=x&FBCLID=y&Keep=1", "expected": "https://example.com/?Keep=1", "removed": ["UTM_Source", "FBCLID"] },
+    { "name": "x.com s and t removed", "input": "https://x.com/nyx/status/1234567890?s=20&t=AbCdEf", "expected": "https://x.com/nyx/status/1234567890", "removed": ["s", "t"] },
+    { "name": "twitter.com ref_src removed", "input": "https://twitter.com/nyx?ref_src=twsrc%5Egoogle%7Ctwcamp%5Eserp", "expected": "https://twitter.com/nyx", "removed": ["ref_src"] },
+    { "name": "open.spotify.com si and context removed", "input": "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC?si=123abc&context=spotify%3Aalbum%3Axyz", "expected": "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC", "removed": ["si", "context"] },
+    { "name": "instagram igsh removed", "input": "https://www.instagram.com/p/Cxyz123/?igsh=MWQ1ZGUxMzBkMA%3D%3D", "expected": "https://www.instagram.com/p/Cxyz123/", "removed": ["igsh"] },
+    { "name": "percent-encoding and + preserved in kept params", "input": "https://example.com/q?name=a%20b&utm_source=x&plus=a+b", "expected": "https://example.com/q?name=a%20b&plus=a+b", "removed": ["utm_source"] },
+    { "name": "HubSpot and Mailchimp params", "input": "https://example.com/?_hsenc=p2ANqtz&_hsmi=12345&mc_eid=abc&ref=home", "expected": "https://example.com/?ref=home", "removed": ["_hsenc", "_hsmi", "mc_eid"] },
+    { "name": "srsltid removed", "input": "https://store.example.com/item?srsltid=AfmBOoq123", "expected": "https://store.example.com/item", "removed": ["srsltid"] },
+    { "name": "non-http scheme untouched", "input": "mailto:someone@example.com?utm_source=x", "expected": "mailto:someone@example.com?utm_source=x", "removed": [] },
+    { "name": "invalid URL untouched", "input": "not a url?utm_source=x", "expected": "not a url?utm_source=x", "removed": [] }
+  ]
+}

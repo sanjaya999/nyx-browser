@@ -1,0 +1,169 @@
+name: Multi-Platform Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        type: string
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+env:
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+jobs:
+  linux:
+    name: Package Linux (.deb & .AppImage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
+      ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/electron-builder-cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ${{ env.ELECTRON_CACHE }}
+            ${{ env.ELECTRON_BUILDER_CACHE }}
+          key: linux-electron-${{ hashFiles('package.json', 'packages/adblock-core/package.json', 'apps/desktop/package.json') }}
+          restore-keys: |
+            linux-electron-
+      - timeout-minutes: 8
+        run: npm install --no-audit --no-fund --prefer-offline
+      - timeout-minutes: 15
+        env:
+          NYX_FILTERS: live
+        run: |
+          npm run build:core
+          npm run build:rules
+          mkdir -p apps/desktop/resources/filters
+          cp -r packages/adblock-core/dist/bundle/* apps/desktop/resources/filters/
+          npm run build:desktop
+          npm --workspace=@nyx/desktop run pack:linux
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: |
+            apps/desktop/release/*.deb
+            apps/desktop/release/*.AppImage
+
+  windows:
+    name: Package Windows (NSIS & Portable .exe)
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      ELECTRON_CACHE: ${{ runner.temp }}\electron-cache
+      ELECTRON_BUILDER_CACHE: ${{ runner.temp }}\electron-builder-cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\npm-cache
+            ${{ env.ELECTRON_CACHE }}
+            ${{ env.ELECTRON_BUILDER_CACHE }}
+          key: windows-electron-${{ hashFiles('package.json', 'packages/adblock-core/package.json', 'apps/desktop/package.json') }}
+          restore-keys: |
+            windows-electron-
+      - timeout-minutes: 10
+        run: npm install --no-audit --no-fund --prefer-offline
+      - timeout-minutes: 18
+        env:
+          NYX_FILTERS: live
+        shell: pwsh
+        run: |
+          npm run build:core
+          npm run build:rules
+          New-Item -ItemType Directory -Force -Path apps/desktop/resources/filters | Out-Null
+          Copy-Item -Recurse -Force packages/adblock-core/dist/bundle/* apps/desktop/resources/filters/
+          npm run build:desktop
+          npm --workspace=@nyx/desktop run pack:win
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            apps/desktop/release/*.exe
+
+  android:
+    name: Package Android (.apk)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      GRADLE_OPTS: '-Dorg.gradle.jvmargs=-Xmx4g -Dorg.gradle.daemon=false -Dorg.gradle.parallel=true -Dorg.gradle.caching=true'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: android-core-npm-${{ hashFiles('package.json', 'packages/adblock-core/package.json') }}
+          restore-keys: |
+            android-core-npm-
+      - timeout-minutes: 8
+        env:
+          NYX_FILTERS: live
+        run: |
+          npm install --no-audit --no-fund --prefer-offline --workspace=@nyx/adblock-core
+          npm run build:core
+          npm run build:rules
+          node packages/adblock-core/scripts/sync-android.mjs
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - timeout-minutes: 18
+        working-directory: apps/android
+        run: gradle :app:assembleDebug :app:assembleRelease --no-daemon --parallel --build-cache --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: |
+            apps/android/app/build/outputs/apk/debug/*.apk
+            apps/android/app/build/outputs/apk/release/*.apk
+
+  publish:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [linux, windows, android]
+    if: always() && (needs.linux.result == 'success' || needs.windows.result == 'success' || needs.android.result == 'success')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+      - name: Collect release binaries
+        run: |
+          mkdir -p release-files
+          find release-artifacts -type f \( -name '*.AppImage' -o -name '*.deb' -o -name '*.exe' -o -name '*.apk' \) -exec cp {} release-files/ \;
+          ls -lh release-files/
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-files/* --clobber
+          else
+            gh release create "$TAG" release-files/* \
+              --title "Nyx Browser $TAG" \
+              --notes "Nyx Browser multi-platform release (Debian/Ubuntu .deb & .AppImage, Windows .exe, Android .apk) with strict Brave/uBlock-Origin-grade ad blocking and rock-solid background music playback."
+          fi

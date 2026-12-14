@@ -1,0 +1,86 @@
+name: Desktop Linux (Debian .deb & AppImage)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+  ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
+  ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/electron-builder-cache
+
+jobs:
+  build-linux:
+    name: Build & Test Linux (.deb / .AppImage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Cache npm, Electron, and electron-builder binaries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ${{ env.ELECTRON_CACHE }}
+            ${{ env.ELECTRON_BUILDER_CACHE }}
+          key: linux-electron-${{ hashFiles('package.json', 'packages/adblock-core/package.json', 'apps/desktop/package.json') }}
+          restore-keys: |
+            linux-electron-
+
+      - name: Install workspace dependencies
+        timeout-minutes: 8
+        run: npm install --no-audit --no-fund --prefer-offline
+
+      - name: Build & test @nyx/adblock-core
+        timeout-minutes: 5
+        env:
+          NYX_FILTERS: seed
+        run: |
+          npm run build:core
+          npm run test:core
+
+      - name: Compile strict filter bundle (live with seed fallback)
+        timeout-minutes: 5
+        env:
+          NYX_FILTERS: live
+        run: npm run build:rules
+
+      - name: Sync compiled filters into Desktop resources
+        run: |
+          mkdir -p apps/desktop/resources/filters
+          cp -r packages/adblock-core/dist/bundle/* apps/desktop/resources/filters/
+
+      - name: Typecheck & test Desktop
+        timeout-minutes: 5
+        run: |
+          npm run typecheck:desktop
+          npm run test:desktop
+
+      - name: Build Desktop
+        timeout-minutes: 5
+        run: npm run build:desktop
+
+      - name: Package Linux .deb & .AppImage
+        timeout-minutes: 10
+        run: npm --workspace=@nyx/desktop run pack:linux
+
+      - name: Upload Linux installers
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyx-browser-linux
+          path: |
+            apps/desktop/release/*.deb
+            apps/desktop/release/*.AppImage
+          retention-days: 30

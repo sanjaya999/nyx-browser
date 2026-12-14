@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nyx Browser</string>
+    <string name="omnibox_hint">Search or enter URL</string>
+    <string name="shields_title">Nyx Shields</string>
+    <string name="shields_blocked_count">%1$d trackers &amp; ads blocked</string>
+    <string name="shields_strict">Strict</string>
+    <string name="shields_standard">Standard</string>
+    <string name="shields_off">Off</string>
+    <string name="shields_allowlist_label">Allowlist this site (disable Shields)</string>
+    <string name="shields_bg_audio_label">Background audio playback (screen-off)</string>
+    <string name="tabs_title">Open Tabs</string>
+    <string name="new_tab">New Tab</string>
+    <string name="close_tab">Close tab</string>
+    <string name="back">Back</string>
+    <string name="forward">Forward</string>
+    <string name="reload">Reload</string>
+    <string name="media_channel_name">Background Media Playback</string>
+    <string name="media_channel_desc">Controls for audio playing in Nyx Browser tabs</string>
+    <string name="media_playing_in_background">Playing in background</string>
+    <string name="media_play">Play</string>
+    <string name="media_pause">Pause</string>
+    <string name="media_next">Next</string>
+    <string name="media_previous">Previous</string>
+    <string name="media_stop">Stop</string>
+</resources>

@@ -1,0 +1,136 @@
+[Adblock Plus 2.0]
+! Title: Nyx Browser custom rules
+! Description: Strict YouTube / YouTube Music cosmetic + network rules and key ad/tracker networks.
+! Homepage: https://github.com/nyx-browser
+! License: MPL-2.0
+! NOTE: googlevideo.com serves ALL YouTube media segments and must NEVER be blocked
+!       (src/guard.ts drops any such rule from every list as a safety net).
+!
+! ===================== YouTube: network =====================
+||youtube.com/api/stats/ads
+||youtube.com/pagead/
+||youtube.com/ptracking
+||youtube.com/get_midroll_
+||youtube.com/pcs/activeview
+||youtube-nocookie.com/api/stats/ads
+||youtube-nocookie.com/pagead/
+||youtube-nocookie.com/ptracking
+||googleads.g.doubleclick.net^
+||static.doubleclick.net/instream/
+||pubads.g.doubleclick.net^
+||imasdk.googleapis.com/js/sdkloader/ima3_dai.js
+||s0.2mdn.net^
+!
+! ===================== YouTube: desktop cosmetics =====================
+youtube.com###masthead-ad
+youtube.com###player-ads
+youtube.com###panels > ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-ads"]
+youtube.com##ytd-ad-slot-renderer
+youtube.com##ytd-in-feed-ad-layout-renderer
+youtube.com##ytd-promoted-sparkles-web-renderer
+youtube.com##ytd-promoted-sparkles-text-search-renderer
+youtube.com##ytd-promoted-video-renderer
+youtube.com##ytd-compact-promoted-video-renderer
+youtube.com##ytd-display-ad-renderer
+youtube.com##ytd-banner-promo-renderer
+youtube.com##ytd-statement-banner-renderer
+youtube.com##ytd-video-masthead-ad-v3-renderer
+youtube.com##ytd-video-masthead-ad-advertiser-info-renderer
+youtube.com##ytd-primetime-promo-renderer
+youtube.com##ytd-search-pyv-renderer
+youtube.com##ytd-companion-slot-renderer
+youtube.com##ytd-action-companion-ad-renderer
+youtube.com##ytd-player-legacy-desktop-watch-ads-renderer
+youtube.com##ytd-ads-engagement-panel-content-renderer
+youtube.com##ytd-merch-shelf-renderer
+youtube.com##ytd-mealbar-promo-renderer
+youtube.com##ytd-rich-item-renderer:has(> #content > ytd-ad-slot-renderer)
+youtube.com##ytd-rich-section-renderer:has(ytd-statement-banner-renderer)
+youtube.com##ytd-rich-section-renderer:has(ytd-ad-slot-renderer)
+youtube.com##ytd-reel-video-renderer:has(.ytd-ad-slot-renderer)
+youtube.com##ytd-item-section-renderer:has(> #contents > ytd-ad-slot-renderer:only-child)
+youtube.com##.ytd-player-legacy-desktop-watch-ads-renderer
+youtube.com##.ytp-ad-module
+youtube.com##.ytp-ad-overlay-container
+youtube.com##.ytp-ad-overlay-slot
+youtube.com##.ytp-ad-image-overlay
+youtube.com##.ytp-ad-text-overlay
+youtube.com##.ytp-ad-progress-list
+youtube.com##.ytp-featured-product
+youtube.com##.ytp-suggested-action-badge
+youtube.com##.video-ads
+youtube.com##tp-yt-paper-dialog:has(ytd-enforcement-message-view-model)
+youtube.com##ytd-enforcement-message-view-model
+youtube.com##ytd-popup-container > tp-yt-paper-dialog:has(#feedback.ytd-enforcement-message-view-model)
+!
+! ===================== YouTube: mobile (m.youtube.com) cosmetics =====================
+youtube.com##ytm-promoted-sparkles-web-renderer
+youtube.com##ytm-promoted-sparkles-text-search-renderer
+youtube.com##ytm-promoted-video-renderer
+youtube.com##ytm-companion-ad-renderer
+youtube.com##ytm-companion-slot
+youtube.com##ytm-ad-slot-renderer
+youtube.com##ad-slot-renderer
+youtube.com##ytm-in-feed-ad-layout-renderer
+youtube.com##ytm-statement-banner-renderer
+youtube.com##ytm-mealbar-promo-renderer
+youtube.com##ytm-rich-item-renderer:has(ad-slot-renderer)
+youtube.com##ytm-rich-item-renderer:has(ytm-ad-slot-renderer)
+youtube.com##ytm-item-section-renderer:has(ytm-promoted-sparkles-web-renderer)
+youtube.com##ytm-reel-item-renderer:has(ad-slot-renderer)
+youtube.com##ytm-watch-metadata-app-promo-renderer
+youtube.com##.ytm-promoted-sparkles-text-search-renderer
+youtube.com##.mobile-topbar-header-content ytm-promoted-sparkles-web-renderer
+youtube.com##.ytp-ad-overlay-container
+!
+! ===================== YouTube Music =====================
+music.youtube.com##ytmusic-mealbar-promo-renderer
+music.youtube.com##ytmusic-statement-banner-renderer
+music.youtube.com##ytmusic-carousel-shelf-renderer:has(ytmusic-ad-slot-renderer)
+music.youtube.com##.ytmusic-player-bar ytmusic-upsell-dialog-renderer
+!
+! ===================== YouTube: scriptlets (desktop engine with uBO resources) =====================
+youtube.com##+js(json-prune, playerResponse.adPlacements playerResponse.playerAds playerResponse.adSlots adPlacements playerAds adSlots)
+youtube.com##+js(set, ytInitialPlayerResponse.adPlacements, undefined)
+youtube.com##+js(set, ytInitialPlayerResponse.playerAds, undefined)
+youtube.com##+js(set, ytInitialPlayerResponse.adSlots, undefined)
+!
+! ===================== Key ad / tracker networks =====================
+||doubleclick.net^
+||googlesyndication.com^
+||googleadservices.com^
+||googletagservices.com^
+||adservice.google.com^
+||adnxs.com^
+||taboola.com^
+||outbrain.com^
+||criteo.com^
+||criteo.net^
+||pubmatic.com^
+||rubiconproject.com^
+||openx.net^
+||amazon-adsystem.com^
+||moatads.com^
+||scorecardresearch.com^
+||quantserve.com^
+||hotjar.com^
+||mixpanel.com^
+||api.segment.io^
+||cdn.segment.com^
+||api2.amplitude.com^
+||cdn.amplitude.com^
+||connect.facebook.net^
+||pixel.facebook.com^
+||facebook.com/tr^$third-party
+||analytics.tiktok.com^
+||ads-twitter.com^
+||static.ads-twitter.com^
+||ads.linkedin.com^
+||px.ads.linkedin.com^
+||snap.licdn.com^
+!
+! ===================== Unbreak =====================
+! Live-TV services whose streams cannot play without the DAI SDK.
+@@||imasdk.googleapis.com/js/sdkloader/ima3_dai.js$script,domain=cbsnews.com|cbs.com|paramountplus.com|pluto.tv
+@@||www.google.com/recaptcha/$script,subdocument
+@@||www.gstatic.com/recaptcha/$script

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="nyx_bg">#101114</color>
+    <color name="nyx_surface">#1A1C21</color>
+    <color name="nyx_surface_elevated">#23262E</color>
+    <color name="nyx_accent">#7C8CFF</color>
+    <color name="nyx_accent_container">#252B4D</color>
+    <color name="nyx_on_accent">#FFFFFF</color>
+    <color name="nyx_text_primary">#F2F4F8</color>
+    <color name="nyx_text_secondary">#9BA1AE</color>
+    <color name="nyx_border">#2B2F3A</color>
+    <color name="nyx_success">#4ADE80</color>
+    <color name="nyx_warning">#FBBF24</color>
+</resources>

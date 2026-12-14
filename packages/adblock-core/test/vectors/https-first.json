@@ -1,0 +1,28 @@
+{
+  "description": "decideHttpsUpgrade(input, rules/https-first.json, fallbackHosts) — expectedUrl is the https URL when upgraded, otherwise the input.",
+  "version": 1,
+  "cases": [
+    { "name": "public http upgraded", "input": "http://example.com/path?q=1#h", "fallbackHosts": [], "expectUpgrade": true, "expectedUrl": "https://example.com/path?q=1#h" },
+    { "name": "explicit :80 upgraded without port", "input": "http://example.com:80/x", "fallbackHosts": [], "expectUpgrade": true, "expectedUrl": "https://example.com/x" },
+    { "name": "subdomain upgraded", "input": "http://news.example.org/", "fallbackHosts": [], "expectUpgrade": true, "expectedUrl": "https://news.example.org/" },
+    { "name": "https unchanged", "input": "https://example.com/", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "https://example.com/" },
+    { "name": "localhost not upgraded", "input": "http://localhost:3000/", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "http://localhost:3000/" },
+    { "name": "localhost default port not upgraded", "input": "http://localhost/", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "http://localhost/" },
+    { "name": "*.localhost not upgraded", "input": "http://app.localhost/", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "http://app.localhost/" },
+    { "name": "127.0.0.1 not upgraded", "input": "http://127.0.0.1/", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "http://127.0.0.1/" },
+    { "name": "192.168.x.x not upgraded", "input": "http://192.168.1.1/", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "http://192.168.1.1/" },
+    { "name": "10.x.x.x not upgraded", "input": "http://10.0.0.5/admin", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "http://10.0.0.5/admin" },
+    { "name": "172.16/12 not upgraded", "input": "http://172.16.5.4/", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "http://172.16.5.4/" },
+    { "name": "CGNAT 100.64/10 not upgraded", "input": "http://100.64.1.1/", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "http://100.64.1.1/" },
+    { "name": "IPv6 loopback not upgraded", "input": "http://[::1]/", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "http://[::1]/" },
+    { "name": "IPv6 link-local not upgraded", "input": "http://[fe80::1]/", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "http://[fe80::1]/" },
+    { "name": "*.local not upgraded", "input": "http://printer.local/", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "http://printer.local/" },
+    { "name": "single-label intranet host not upgraded", "input": "http://router/", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "http://router/" },
+    { "name": "fallback host not upgraded", "input": "http://legacy.example.org/", "fallbackHosts": ["legacy.example.org"], "expectUpgrade": false, "expectedUrl": "http://legacy.example.org/" },
+    { "name": "fallback host does not affect other hosts", "input": "http://www.example.org/", "fallbackHosts": ["legacy.example.org"], "expectUpgrade": true, "expectedUrl": "https://www.example.org/" },
+    { "name": "non-default port not upgraded", "input": "http://example.com:8080/", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "http://example.com:8080/" },
+    { "name": "captive-portal check host not upgraded", "input": "http://neverssl.com/", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "http://neverssl.com/" },
+    { "name": "public IPv4 upgraded", "input": "http://93.184.215.14/", "fallbackHosts": [], "expectUpgrade": true, "expectedUrl": "https://93.184.215.14/" },
+    { "name": "non-http scheme not upgraded", "input": "ftp://example.com/file", "fallbackHosts": [], "expectUpgrade": false, "expectedUrl": "ftp://example.com/file" }
+  ]
+}

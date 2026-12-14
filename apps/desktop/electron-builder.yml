@@ -1,0 +1,26 @@
+appId: com.nyx.browser
+productName: Nyx Browser
+electronVersion: 45.7.0
+asar: true
+npmRebuild: false
+nodeGypRebuild: false
+directories:
+  output: release
+files:
+  - dist/**/*
+  - resources/*.png
+extraResources:
+  - from: resources/filters
+    to: filters
+linux:
+  executableName: nyx-browser
+  icon: resources/icon.png
+  category: Network
+  target: [AppImage, deb]
+deb:
+  packageName: nyx-browser
+win:
+  icon: resources/icon.ico
+  target: [nsis, portable]
+portable:
+  artifactName: Nyx-Browser-Portable-${version}-${arch}.${ext}

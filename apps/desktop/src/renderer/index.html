@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src https: data:; base-uri 'none'; form-action 'none'">
+  <title>Nyx Browser</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="chrome.js"></script>
+</head>
+<body>
+  <header>
+    <div id="strip">
+      <div id="tabs"></div>
+      <button id="new" data-icon="plus" title="New tab (Ctrl+T)"></button>
+      <button id="reopen" data-icon="restore" title="Reopen closed tab (Ctrl+Shift+T)"></button>
+      <button id="private" data-icon="mask" title="Open private window (Ctrl+Shift+N)">Private</button>
+    </div>
+    <nav>
+      <button id="back" data-icon="back" title="Back"></button>
+      <button id="forward" data-icon="forward" title="Forward"></button>
+      <button id="reload" title="Reload"></button>
+      <div id="address">
+        <span id="security"></span>
+        <input id="url" aria-label="Address or search" spellcheck="false" autocomplete="off">
+        <button id="bookmark" data-icon="star" title="Bookmark this page"></button>
+      </div>
+      <button id="shields" data-icon="shields" title="Shields"><b id="count"></b></button>
+      <button id="bookmarks" data-icon="bookmarks" title="Bookmarks"></button>
+      <button id="history" data-icon="history" title="History (Ctrl+H)"></button>
+      <button id="downloads" data-icon="downloads" title="Downloads (Ctrl+J)"></button>
+      <button id="find" data-icon="search" title="Find in page (Ctrl+F)"></button>
+    </nav>
+    <section id="player" hidden>
+      <button id="jump" data-icon="music" title="Go to playing tab"><strong></strong><small></small></button>
+      <button id="previous" data-icon="previous" title="Previous"></button>
+      <button id="toggle" title="Play or pause"></button>
+      <button id="next" data-icon="next" title="Next"></button>
+      <button id="mute" title="Mute or unmute tab"></button>
+    </section>
+    <section id="finder" hidden>
+      <input id="query" aria-label="Find in page" placeholder="Find in page">
+      <small id="matches"></small>
+      <button id="up" data-icon="up" title="Previous match"></button>
+      <button id="down" data-icon="down" title="Next match"></button>
+      <button id="done" data-icon="close" title="Close find"></button>
+    </section>
+  </header>
+  <aside hidden>
+    <div class="heading"><h2></h2><button id="dismiss" data-icon="close" title="Close panel"></button></div>
+    <input id="filter" type="search" placeholder="Search" aria-label="Search panel">
+    <div id="items"></div>
+  </aside>
+  <main hidden>
+    <h2>This page could not load</h2>
+    <p id="reason"></p>
+    <button id="retry">Try again</button>
+  </main>
+</body>
+</html>

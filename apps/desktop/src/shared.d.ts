@@ -1,0 +1,30 @@
+type Mode = 'strict' | 'standard' | 'off';
+type Panel = 'shields' | 'bookmarks' | 'history' | 'downloads';
+type Engine = 'DuckDuckGo' | 'Google';
+type MediaCommand = 'toggle' | 'previous' | 'next';
+interface Entry { url: string; title: string }
+interface TabInfo extends Entry {
+  id: number; icon: string; muted: boolean; audible: boolean; loading: boolean;
+  back: boolean; forward: boolean; blocked: number; error: string;
+}
+interface MediaState { playing: boolean; title: string; artist: string }
+interface DownloadInfo { id: number; name: string; received: number; total: number; status: string }
+interface BrowserState {
+  tabs: TabInfo[]; active: number; private: boolean; panel: Panel | null;
+  find: boolean; matches: string; mode: Mode; keepAlive: boolean; tray: boolean; engine: Engine;
+  player?: MediaState & { id: number }; bookmarks: Entry[]; history: Entry[]; downloads: DownloadInfo[];
+}
+interface Actions {
+  new: []; switch: [number]; close: [number]; mute: [number]; reopen: []; private: [];
+  navigate: [string]; back: []; forward: []; reload: []; bookmark: []; remove: [string]; clear: [];
+  panel: [Panel | null]; mode: [Mode]; keepAlive: [boolean]; tray: [boolean]; engine: [Engine];
+  find: [boolean]; search: [string, boolean, boolean]; media: [MediaCommand];
+  cancel: [number]; reveal: [number]; ready: [];
+}
+interface Window {
+  nyxChrome: {
+    send<K extends keyof Actions>(action: K, ...args: Actions[K]): void;
+    subscribe(cb: (state: BrowserState) => void): void;
+    focusAddress(cb: () => void): void;
+  };
+}

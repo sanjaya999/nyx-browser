@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.NyxBrowser" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/nyx_accent</item>
+        <item name="colorOnPrimary">@color/nyx_on_accent</item>
+        <item name="colorPrimaryContainer">@color/nyx_accent_container</item>
+        <item name="colorSurface">@color/nyx_surface</item>
+        <item name="colorOnSurface">@color/nyx_text_primary</item>
+        <item name="android:colorBackground">@color/nyx_bg</item>
+        <item name="android:statusBarColor">@color/nyx_bg</item>
+        <item name="android:navigationBarColor">@color/nyx_surface</item>
+        <item name="android:windowBackground">@color/nyx_bg</item>
+    </style>
+</resources>

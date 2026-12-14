@@ -1,0 +1,39 @@
+{
+  "name": "Nyx Browser (Codespaces)",
+  "image": "mcr.microsoft.com/devcontainers/typescript-node:1-22-bookworm",
+  "hostRequirements": {
+    "cpus": 4,
+    "memory": "16gb",
+    "storage": "32gb"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/java:1": {
+      "version": "17",
+      "jdkDistro": "tem"
+    },
+    "ghcr.io/devcontainers/features/desktop-lite:1": {}
+  },
+  "containerEnv": {
+    "ELECTRON_DISABLE_SANDBOX": "1",
+    "DISPLAY": ":1",
+    "ANDROID_HOME": "/home/vscode/android-sdk",
+    "ANDROID_SDK_ROOT": "/home/vscode/android-sdk"
+  },
+  "forwardPorts": [6080],
+  "portsAttributes": {
+    "6080": {
+      "label": "noVNC Desktop (Electron Preview)",
+      "onAutoForward": "notify"
+    }
+  },
+  "postCreateCommand": "npm install && bash .devcontainer/setup-android.sh",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "dbaeumer.vscode-eslint",
+        "fwcd.kotlin",
+        "ms-vscode.vscode-typescript-next"
+      ]
+    }
+  }
+}
