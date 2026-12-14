@@ -13,8 +13,6 @@ concurrency:
 
 env:
   CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-  ELECTRON_CACHE: ${{ runner.temp }}/electron-cache
-  ELECTRON_BUILDER_CACHE: ${{ runner.temp }}/electron-builder-cache
 
 jobs:
   build-linux:
@@ -33,8 +31,8 @@ jobs:
         with:
           path: |
             ~/.npm
-            ${{ env.ELECTRON_CACHE }}
-            ${{ env.ELECTRON_BUILDER_CACHE }}
+            ~/.cache/electron
+            ~/.cache/electron-builder
           key: linux-electron-${{ hashFiles('package.json', 'packages/adblock-core/package.json', 'apps/desktop/package.json') }}
           restore-keys: |
             linux-electron-
