@@ -1,6 +1,6 @@
 {
   "name": "@nyx/adblock-core",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Nyx Browser shared ad/tracker blocking core: filter list fetching, preprocessing, Ghostery engine compilation (desktop), AndroidRulesetV1 compilation, URL cleaning, HTTPS-First and shared page injectables.",
   "license": "MPL-2.0",
   "private": true,

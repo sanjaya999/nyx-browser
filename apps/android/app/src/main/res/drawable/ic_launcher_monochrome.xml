@@ -1,0 +1,11 @@
+<!-- Nyx "Eclipse" icon — monochrome layer for themed icons -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+  <group android:translateX="18" android:translateY="18" android:scaleX="0.140625" android:scaleY="0.140625">
+    <clip-path android:pathData="M122,256 a134,134 0 1,0 268,0 a134,134 0 1,0 -268,0 Z"/>
+    <path android:fillType="evenOdd" android:fillColor="#FFFFFFFF" android:pathData="M122,256 a134,134 0 1,0 268,0 a134,134 0 1,0 -268,0 Z M148,240 a124,124 0 1,0 248,0 a124,124 0 1,0 -248,0 Z"/>
+    <path android:pathData="M148,351 a13,13 0 1,0 26,0 a13,13 0 1,0 -26,0 Z" android:fillColor="#FFFFFFFF"/>
+  </group>
+</vector>
