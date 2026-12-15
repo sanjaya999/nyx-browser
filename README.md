@@ -17,13 +17,13 @@
 
 ## Download
 
-[Nyx v0.3.1](https://github.com/sanjaya999/nyx-browser/releases/tag/v0.3.1) restores the tab strip, address bar and menu on desktop and bundles the AppImage runtime for FUSE 3 systems.
+[Nyx v0.4.0](https://github.com/sanjaya999/nyx-browser/releases/tag/v0.4.0) adds Chrome Web Store installation for compatible desktop extensions, docked developer tools and Widevine support.
 
-| Platform | Download v0.3.1 |
+| Platform | Download v0.4.0 |
 | --- | --- |
-| Android 8.0+ | [Signed APK](https://github.com/sanjaya999/nyx-browser/releases/download/v0.3.1/nyx-browser-0.3.1.apk) |
-| Linux x86-64 | [AppImage](https://github.com/sanjaya999/nyx-browser/releases/download/v0.3.1/nyx-browser-0.3.1-x86_64.AppImage) · [Debian / Ubuntu package](https://github.com/sanjaya999/nyx-browser/releases/download/v0.3.1/nyx-browser-0.3.1-amd64.deb) |
-| Windows x64 | [Installer](https://github.com/sanjaya999/nyx-browser/releases/download/v0.3.1/Nyx-Browser-Setup-0.3.1-x64.exe) · [Portable app](https://github.com/sanjaya999/nyx-browser/releases/download/v0.3.1/Nyx-Browser-Portable-0.3.1-x64.exe) |
+| Android 8.0+ | [Signed APK](https://github.com/sanjaya999/nyx-browser/releases/download/v0.4.0/nyx-browser-0.4.0.apk) |
+| Linux x86-64 | [AppImage](https://github.com/sanjaya999/nyx-browser/releases/download/v0.4.0/nyx-browser-0.4.0-x86_64.AppImage) · [Debian / Ubuntu package](https://github.com/sanjaya999/nyx-browser/releases/download/v0.4.0/nyx-browser-0.4.0-amd64.deb) |
+| Windows x64 | [Installer](https://github.com/sanjaya999/nyx-browser/releases/download/v0.4.0/Nyx-Browser-Setup-0.4.0-x64.exe) · [Portable app](https://github.com/sanjaya999/nyx-browser/releases/download/v0.4.0/Nyx-Browser-Portable-0.4.0-x64.exe) |
 
 ## Features
 
@@ -63,7 +63,7 @@ Tabs share the title bar with the window controls. The toolbar includes a rounde
 If your toolbar is missing or you use v0.2.1 or earlier, [download the new version](#download) and install it manually once. From v0.3.0 onward, open **⋮ → Updates** to check for newer desktop releases.
 
 - **Windows x64** — Run the Setup executable. Keep the portable executable only if you want to replace it manually.
-- **Debian or Ubuntu x64** — Open the `.deb` with your package installer or run `sudo apt install ./nyx-browser-0.3.1-amd64.deb` from its folder.
+- **Debian or Ubuntu x64** — Open the `.deb` with your package installer or run `sudo apt install ./nyx-browser-0.4.0-amd64.deb` from its folder.
 - **Other Linux x64** — Right-click the downloaded AppImage, open **Properties → Permissions**, allow execution, then double-click it. The exact wording depends on your file manager.
 
 The v0.3.0 AppImage requires `libfuse.so.2`. New builds bundle the FUSE library and still require access to `/dev/fuse`. If a shortcut points to an old extracted copy, launch the new file directly. Remove `--no-sandbox` from old shortcuts. If your system restricts unprivileged user namespaces, use the Debian package on Ubuntu or Debian and start Nyx from the applications menu. Keep sandboxing enabled.
@@ -89,11 +89,21 @@ Save your work, then choose **Open installer** and confirm. Nyx exits so your sy
 
 ### Chromium extensions on desktop
 
-Open **⋮ → Extensions → Load unpacked extension** on Linux or Windows. Select the folder containing `manifest.json`, review the permissions and site access, then choose **Load extension**. Reload existing tabs after enabling or disabling an extension. The panel also shows **Open** and **Options** when the extension supplies those pages.
+1. Open **⋮ → Extensions → Browse Chrome Web Store** in a regular desktop window.
+2. Open an extension listing. Select **Add to Nyx** beside the address bar. The store's **Add to Chrome** button may stay disabled.
+3. Review the extension's permissions, site access and compatibility warnings. Select **Add extension** to approve, then reload any open tabs where you want it to run.
 
-Only select a trusted local folder. Nyx runs the code directly from that folder. Changing the manifest requires another review, but changes to other files can take effect without a new prompt. Removing an extension leaves its source files on disk. Extensions stay out of private windows.
+Nyx verifies the store and developer signatures against the listing ID. **Extensions** also accepts developer-signed CRX3 packages and unpacked folders containing `manifest.json`. Only install code you trust. Unpacked extensions run directly from their folders, and edits to files other than the manifest can take effect without another prompt.
 
-Nyx uses [Electron’s Chromium extension support](https://www.electronjs.org/docs/latest/api/extensions). Some Chrome APIs are unavailable, so cookie import extensions may not work. Direct Chrome Web Store installs, packed `.crx` files, automatic extension updates and Android extensions are unsupported.
+Use **Extensions** to open, disable or remove an extension. Removing an unpacked extension leaves its source folder intact. Store extensions check for updates automatically unless you turn off **Auto-update store extensions**. Updates requesting new permissions need review.
+
+Nyx adds browser APIs on top of [Electron’s extension support](https://www.electronjs.org/docs/latest/api/extensions). Some extensions require unavailable APIs such as `sidePanel`, `nativeMessaging` or `identity`. Installation alone does not guarantee that every feature works. Extensions are unavailable in private windows and on Android.
+
+### Protected media
+
+On Windows and Linux, Nyx uses [castLabs Electron for Content Security](https://github.com/castlabs/electron-releases) to download the Widevine module on first use. Open **⋮ → Settings** to check its status. Linux may require a restart after the first download. A successful media key check confirms that the module responds. Each streaming service decides which devices and playback quality it supports.
+
+Android uses the device's System WebView. When a site asks for protected media access, Nyx asks you for permission.
 
 ## Development
 
