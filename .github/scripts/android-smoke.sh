@@ -30,11 +30,12 @@ adb shell input keyevent KEYCODE_ENTER; sleep 6
 adb exec-out screencap -p > smoke/password-save-prompt.png
 if python3 .github/scripts/ui_tap.py text=Save; then echo "PASSWORD_SAVE_PROMPT=ok"; else echo "::warning::Save-password prompt not found"; fi
 sleep 2
-open_url "$LOGIN"; sleep 12
+open_url "$LOGIN"; sleep 6
 adb exec-out screencap -p > smoke/password-fill-offer.png
 if python3 .github/scripts/ui_tap.py text=Fill; then echo "PASSWORD_FILL_OFFER=ok"; else echo "::warning::Fill offer not found"; fi
 sleep 3
 adb exec-out screencap -p > smoke/password-filled.png
+if python3 .github/scripts/ui_tap.py text=nyxtester; then echo "PASSWORD_FILLED=ok"; else echo "::warning::Username was not filled"; fi
 
 adb logcat -d > smoke/logcat.txt || true
 adb shell dumpsys meminfo com.nyx.browser > smoke/meminfo.txt || true

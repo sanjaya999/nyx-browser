@@ -44,7 +44,7 @@ class InjectableScripts(context: Context) {
     fun applyCosmeticCss(webView: WebView, css: String) {
         if (css.isBlank()) return
         val quotedCss = JSONObject.quote(css)
-        val js = "if(window.__nyxApplyCosmeticCss){window.__nyxApplyCosmeticCss($quotedCss);}else{(function(){var s=document.getElementById('nyx-cosmetic-style')||document.createElement('style');s.id='nyx-cosmetic-style';s.textContent=$quotedCss;(document.head||document.documentElement).appendChild(s);})();}"
+        val js = "if(window.__nyxApplyCosmeticCss){window.__nyxApplyCosmeticCss($quotedCss);}else{(function(){var s=document.getElementById('nyx-cosmetic-style')||document.createElement('style');s.id='nyx-cosmetic-style';s.textContent=$quotedCss;var p=document.head||document.documentElement;if(p){p.appendChild(s);}else{document.addEventListener('DOMContentLoaded',function(){(document.head||document.documentElement).appendChild(s);},{once:true});}})();}"
         webView.evaluateJavascript(js, null)
     }
 

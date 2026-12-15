@@ -8,6 +8,7 @@ import android.content.ClipboardManager
 import android.os.PersistableBundle
 import com.google.android.material.snackbar.Snackbar
 import com.nyx.browser.passwords.Login
+import com.nyx.browser.passwords.PasswordStore
 import com.nyx.browser.passwords.StoredLogin
 import android.app.DownloadManager
 import android.net.Uri
@@ -344,6 +345,8 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
     // ---- Built-in password manager -------------------------------------------------
 
     private var fillSnackbar: Snackbar? = null
+    private var fillOfferTabId: String? = null
+    private var fillOfferOrigin: String? = null
     private var pendingReveal: (() -> Unit)? = null
     private val confirmCredentialLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -377,7 +380,10 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
         } else {
             getString(R.string.password_fill_many, logins.size)
         }
-        fillSnackbar = Snackbar.make(binding.root, label, 10_000)
+        fillOfferTabId = tabId
+        fillOfferOrigin = origin
+        // Stays up until used, dismissed, or the user leaves this page / tab.
+        fillSnackbar = Snackbar.make(binding.root, label, Snackbar.LENGTH_INDEFINITE)
             .setAnchorView(binding.bottomBar)
             .setAction(R.string.password_fill) {
                 if (logins.size == 1) {
@@ -578,6 +584,14 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
 
     private fun renderSnapshot(snapshot: TabSnapshot) {
         val activeTab = snapshot.tabs.firstOrNull { it.id == snapshot.activeTabId }
+        fillSnackbar?.let { bar ->
+            if (bar.isShownOrQueued && (activeTab == null || activeTab.id != fillOfferTabId ||
+                    PasswordStore.originOf(activeTab.url) != fillOfferOrigin)
+            ) {
+                bar.dismiss()
+                fillSnackbar = null
+            }
+        }
             ?: snapshot.tabs.firstOrNull()
 
         if (activeTab != null) {
