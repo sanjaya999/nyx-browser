@@ -6,15 +6,20 @@ APK=$(find apks -name '*.apk' -path '*apk-out*' | head -n1)
 [ -n "$APK" ] || APK=$(find apks -name '*debug*.apk' | head -n1)
 echo "Installing $APK"
 adb install -r "$APK" || { echo "::error::adb install failed"; exit 1; }
+adb shell pm grant com.nyx.browser android.permission.POST_NOTIFICATIONS
 adb logcat -c
 adb shell am start -W -n com.nyx.browser/.ui.MainActivity -a android.intent.action.VIEW -d "https://adblock.turtlecute.org/"
-sleep 0.4
-adb exec-out screencap -p > smoke/loading.png
+sleep 1
+adb exec-out screencap -p > smoke/first-load.png
 sleep 50
 adb exec-out screencap -p > smoke/adblock-test.png
 adb shell input swipe 540 1700 540 600 400; sleep 3
 adb exec-out screencap -p > smoke/adblock-test-scrolled.png
+adb emu network delay 1600
 adb shell am start -W -n com.nyx.browser/.ui.MainActivity -a android.intent.action.VIEW -d "https://www.youtube.com/"
+sleep 0.5
+adb exec-out screencap -p > smoke/loading.png
+adb emu network delay none
 sleep 25
 adb exec-out screencap -p > smoke/youtube.png
 # Open the ⋮ menu (bottom-right of the bottom bar) and capture it.
@@ -52,6 +57,14 @@ if python3 .github/scripts/ui_tap.py text=nyxtester; then echo "PASSWORD_FILLED=
 open_url "https://127.0.0.1:54321/"
 sleep 4
 adb exec-out screencap -p > smoke/page-error.png
+adb shell uiautomator dump /sdcard/error.xml >/dev/null
+adb exec-out cat /sdcard/error.xml > smoke/error.xml
+python3 - <<'CHECK' || exit 1
+import xml.etree.ElementTree as ET
+nodes = {n.get("resource-id", "").split("/")[-1]: n.get("text", "") for n in ET.parse("smoke/error.xml").iter("node")}
+assert "127.0.0.1" in nodes.get("etOmnibox", ""), "Wrong address after tab switch"
+assert "suggestions" not in nodes, "Stale suggestions shown over error page"
+CHECK
 python3 .github/scripts/ui_tap.py id=errorRetry || exit 1
 sleep 3
 python3 .github/scripts/ui_tap.py id=errorBack || exit 1

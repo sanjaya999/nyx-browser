@@ -221,6 +221,10 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
     private fun setupControls() {
         binding.etOmnibox.setOnFocusChangeListener { _, focused ->
             updateSuggestions("")
+            if (focused) {
+                binding.ivHttpsIcon.setImageResource(R.drawable.ic_lock_open)
+                binding.ivHttpsIcon.setColorFilter(ContextCompat.getColor(this, R.color.nyx_text_secondary))
+            }
             if (!focused) binding.etOmnibox.setText(app.tabManager.getActiveTab()?.url.orEmpty())
         }
         binding.etOmnibox.doAfterTextChanged {
@@ -785,6 +789,15 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
         }
 
         if (activeTab != null) {
+            // Edit focus must never carry an old address or suggestion list across tabs.
+            if (attachedTabId != activeTab.id) {
+                if (binding.etOmnibox.hasFocus()) {
+                    hideKeyboard(binding.etOmnibox)
+                    binding.browserChromeRoot.requestFocus()
+                }
+                binding.suggestions.visibility = View.GONE
+                binding.etOmnibox.setText(activeTab.url)
+            }
             attachTabWebView(activeTab)
 
             if (!binding.etOmnibox.hasFocus()) {
@@ -794,12 +807,14 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
             }
 
             val view = activeTab.webView
-            val isHttps = activeTab.failure == null && !activeTab.isLoading && view?.certificate != null &&
+            val isHttps = !binding.etOmnibox.hasFocus() && activeTab.failure == null && !activeTab.isLoading && view?.certificate != null &&
                 activeTab.url.startsWith("https://", ignoreCase = true) && view.url == activeTab.url
             binding.ivHttpsIcon.setImageResource(
                 if (isHttps) R.drawable.ic_lock else R.drawable.ic_lock_open
             )
 
+            binding.ivHttpsIcon.setColorFilter(ContextCompat.getColor(this,
+                if (isHttps) R.color.nyx_success else R.color.nyx_text_secondary))
             binding.tvShieldsBadge.text = activeTab.blockedCount.toString()
             binding.btnTabs.text = snapshot.tabs.size.toString()
 
