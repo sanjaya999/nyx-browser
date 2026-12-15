@@ -53,6 +53,17 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
+      - name: Prepare Android release signing
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > "$RUNNER_TEMP/nyx-release.jks"
+            echo "NYX_KEYSTORE_FILE=$RUNNER_TEMP/nyx-release.jks" >> "$GITHUB_ENV"
+          fi
+          # Minutes since epoch: monotonic across all workflows, so every build upgrades in place.
+          echo "NYX_VERSION_CODE=$(( $(date +%s) / 60 ))" >> "$GITHUB_ENV"
+
       - name: Run Android JVM unit tests
         timeout-minutes: 12
         working-directory: apps/android
@@ -61,13 +72,27 @@ jobs:
       - name: Assemble Android Debug & Release APKs
         timeout-minutes: 15
         working-directory: apps/android
+        env:
+          NYX_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          NYX_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          NYX_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: gradle :app:assembleDebug :app:assembleRelease --no-daemon --parallel --build-cache --stacktrace
 
+      - name: Verify signature & name APK
+        run: |
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n1)apksigner
+          SRC=$(ls apps/android/app/build/outputs/apk/release/*.apk | head -n1)
+          if "$APKSIGNER" verify --print-certs "$SRC"; then
+            mkdir -p apk-out && cp "$SRC" "apk-out/nyx-browser-${NYX_VERSION_NAME:-${GITHUB_REF_NAME}-${GITHUB_SHA::7}}.apk"
+          else
+            echo "::warning::Release APK is unsigned (signing secrets unavailable)"
+          fi
       - name: Upload Android APKs
         uses: actions/upload-artifact@v4
         with:
           name: nyx-browser-android
           path: |
+            apk-out/*.apk
             apps/android/app/build/outputs/apk/debug/*.apk
-            apps/android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: warn
           retention-days: 30
