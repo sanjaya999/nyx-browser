@@ -55,8 +55,6 @@ svg, img { width: 18px; height: 18px; flex: none }
 .tab {
   position: relative; flex: 0 1 240px; min-width: 44px; height: 34px; padding: 0 6px 0 12px; gap: 8px;
   border-radius: 10px 10px 0 0; color: var(--dim); cursor: default; transition: background-color .15s, color .15s;
-  /* Tabs shrink like Chrome's: the close button, then the title, give way as the strip fills. */
-  container: tab / inline-size;
 }
 .tab.active { z-index: 1 }
 .tab:hover { background: #ffffff09; color: var(--text) }
@@ -80,16 +78,13 @@ svg, img { width: 18px; height: 18px; flex: none }
 .tab button svg { width: 14px; height: 14px }
 .tab > .close { opacity: .7; transition: opacity .15s, background-color .12s, color .12s }
 .tab:hover > .close, .tab.active > .close { opacity: 1 }
-@container tab (max-width: 100px) {
-  .tab:not(.active):not(.pinned) > .close, .tab:not(.pinned) > .tab-audio { display: none }
-}
-@container tab (max-width: 60px) {
-  .tab:not(.pinned) > .tab-title { display: none }
-  .tab:not(.active):not(.pinned) > .tab-icon { margin: 0 auto }
-  /* The active tab always keeps its close button; it gives up the icon instead. */
-  .tab.active:not(.pinned) > .tab-icon { display: none }
-  .tab.active:not(.pinned) > .close { margin: 0 auto }
-}
+/* Tabs shrink like Chrome's: the close button, then the title, give way as the strip fills.
+   chrome.ts sets .narrow / .tiny on #tabs from the measured tab width. */
+#tabs.narrow > .tab:not(.active):not(.pinned) > .close, #tabs.narrow > .tab:not(.pinned) > .tab-audio { display: none }
+#tabs.tiny > .tab:not(.pinned) { padding: 0; justify-content: center }
+#tabs.tiny > .tab:not(.pinned) > .tab-title { display: none }
+/* The active tab always keeps its close button; it gives up the icon instead. */
+#tabs.tiny > .tab.active:not(.pinned) > .tab-icon { display: none }
 /* Pinned tabs: icon only, fixed width, always left of the others. */
 .tab.pinned { flex: none; width: 44px; min-width: 44px; padding: 0; justify-content: center }
 .tab.pinned > .tab-title, .tab.pinned > .close, .tab.pinned > .tab-audio { display: none }

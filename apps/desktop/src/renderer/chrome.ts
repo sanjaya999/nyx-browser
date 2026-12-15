@@ -380,7 +380,17 @@
     for (const [id, el] of tabEls) if (!ids.has(id)) { el.remove(); tabEls.delete(id); }
     const order = state.tabs.map(tab => tabEls.get(tab.id)!);
     if (order.length !== strip.children.length || order.some((el, i) => strip.children[i] !== el)) strip.replaceChildren(...order);
+    sizeTabs();
   }
+
+  /** Mark how narrow the unpinned tabs are; hiding their parts never changes their width, so this cannot loop. */
+  function sizeTabs() {
+    const sample = [...strip.children].find(el => !el.classList.contains('pinned'));
+    const width = sample ? sample.getBoundingClientRect().width : Infinity;
+    strip.classList.toggle('narrow', width < 100);
+    strip.classList.toggle('tiny', width < 60);
+  }
+  new ResizeObserver(sizeTabs).observe(strip);
 
   function bookmarkChip(entry: Entry) {
     const el = node('button');
