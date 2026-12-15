@@ -1,52 +1,74 @@
-# Nyx Browser
+<p align="center">
+  <img src="apps/desktop/resources/icon.png" width="112" height="112" alt="Nyx Browser Eclipse icon">
+</p>
 
-**Nyx Browser** is a fast, privacy-first, multi-platform Chromium-based browser for **Linux**, **Windows**, and **Android**, engineered around two core goals:
+<h1 align="center">Nyx Browser</h1>
 
-1. **Ultra-Strict Ad & Tracker Blocking** (Brave Shields + uBlock Origin grade)
-2. **Rock-Solid Background Music & Audio Playback** (background tabs, minimized/tray mode on desktop, and screen-off playback on Android)
+<p align="center">
+  A Chromium-based browser for Android, Linux, and Windows with built-in ad blocking and background audio.
+</p>
 
----
+<p align="center">
+  <a href="https://github.com/sanjaya999/nyx-browser/releases/latest">Latest release</a> ·
+  <a href="#download">Downloads</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#development">Development</a>
+</p>
 
-## Key Features
+## Download
 
-### Strict Ad & Tracker Blocking (`@nyx/adblock-core`)
-- **Multi-list engine**: EasyList, EasyPrivacy, uBlock Origin (`filters`, `badware`, `privacy`, `quick-fixes`, `unbreak`), Peter Lowe's Ad & Tracking Servers, Fanboy Annoyances, AdGuard CNAME-cloaked trackers, and custom Nyx YouTube/media rules — with bundled offline fallback seed lists.
-- **Network + Cosmetic + Scriptlet defense**:
-  - Desktop (Linux & Windows): Electron 45 Chromium with a centralized per-session `NyxBlockingContext` powered by `@ghostery/adblocker` + Trusted-Types-safe main-world scriptlet injection (`contextBridge.executeInMainWorld`).
-  - Android: High-performance pure-Kotlin AdBlock engine with lock-free O(1) domain-suffix matching, token-indexed URL rules, third-party eTLD+1 checks, `ServiceWorkerControllerCompat` interception (so YouTube/Spotify service workers cannot bypass blocking), and `adoptedStyleSheets` cosmetic CSS injection.
-- **Tracking parameter stripping**: Strips `utm_*`, `fbclid`, `gclid`, YouTube `si`/`pp`, Spotify `si`/`context`, X/Twitter `ref_src`, and 30+ tracking parameters automatically.
-- **HTTPS-First**: Automatically upgrades `http://` navigations with private-IP/localhost bypass and redirect-loop protection.
-- **YouTube Ad Defuser**: Prunes `adPlacements`, `adSlots`, `playerAds`, and enforcement dialogs across `JSON.parse`, `fetch`, `XHR`, and `ytInitialPlayerResponse`, with an SSAI auto-skip fallback.
+[Nyx v0.2.1](https://github.com/sanjaya999/nyx-browser/releases/tag/v0.2.1) brings the **Eclipse** icon to all three platforms, including adaptive and monochrome launcher icons on Android.
 
-### Background Music & Audio Playback
-- **Desktop (Linux & Windows)**:
-  - `WebContentsView` tabs remain attached and unthrottled (`backgroundThrottling: false`, `--disable-renderer-backgrounding`, `--disable-background-timer-throttling`, `--disable-backgrounding-occluded-windows`, `--autoplay-policy=no-user-gesture-required`).
-  - Page Visibility API spoofing (`nyx-visibility.js`) keeps media playing in background tabs without breaking form inputs or video-conferencing apps (Meet/Zoom/Teams excluded).
-  - Toolbar **Mini-Player Bar**, `powerSaveBlocker` during active playback, and **Close-to-Tray while playing** (minimize-by-default on Linux unless tray is opted in).
-- **Android**:
-  - Custom `NyxWebView` overriding `onWindowVisibilityChanged` + Application-scoped `TabManager` (`MutableContextWrapper`) so screen-off and Activity recreation never stop audio.
-  - `MediaPlaybackService` Foreground Service (`foregroundServiceType="mediaPlayback"`) with `MediaSessionCompat`, lock-screen & notification Play/Pause/Prev/Next/Stop controls, `PARTIAL_WAKE_LOCK` while playing, and headphone-unplug (`ACTION_AUDIO_BECOMING_NOISY`) auto-pause.
+| Platform | Download v0.2.1 |
+| --- | --- |
+| Android 8.0+ | [Signed APK](https://github.com/sanjaya999/nyx-browser/releases/download/v0.2.1/nyx-browser-0.2.1.apk) |
+| Linux x86-64 | [AppImage](https://github.com/sanjaya999/nyx-browser/releases/download/v0.2.1/nyx-browser-0.2.1-x86_64.AppImage) · [Debian / Ubuntu package](https://github.com/sanjaya999/nyx-browser/releases/download/v0.2.1/nyx-browser-0.2.1-amd64.deb) |
+| Windows x64 | [Installer](https://github.com/sanjaya999/nyx-browser/releases/download/v0.2.1/Nyx-Browser-Setup-0.2.1-x64.exe) · [Portable app](https://github.com/sanjaya999/nyx-browser/releases/download/v0.2.1/Nyx-Browser-Portable-0.2.1-x64.exe) |
 
----
+## Features
 
-## Repository Structure
+### Ad and tracker blocking
 
-```text
-nyx-browser/
-├── packages/adblock-core/   # Shared filter compiler, URL cleaner, HTTPS-first, injectables, test vectors
-├── apps/desktop/            # Electron 45 + TypeScript Chromium browser (Linux & Windows)
-├── apps/android/            # Kotlin + Material 3 Chromium WebView browser (Android 8+)
-├── .devcontainer/           # 1-click GitHub Codespaces environment
-└── .github/workflows/ci.yml # Cloud CI builds, tests, and multi-platform GitHub Releases
-```
+Nyx blocks network requests, hides ad elements, and removes tracking parameters such as `utm_source`, `fbclid`, and `gclid` from links. It also tries HTTPS first and includes rules for YouTube and other media sites.
 
----
+If a sign-in button or video player stops working, open **Shields** and switch that site to **Standard** or **Off**. Other sites keep their existing settings.
 
-## Cloud Builds & Downloads
+### Background audio
 
-All heavy builds and tests run on **GitHub Actions** (Linux `ubuntu-latest`, Windows `windows-latest`, and Android Gradle on `ubuntu-latest`) or inside **GitHub Codespaces** via `.devcontainer/devcontainer.json` — zero local build load required.
+- **Android** keeps audio playing when you switch apps or lock the screen. Control playback from the lock screen or notification. Unplugging headphones pauses playback.
+- **Linux and Windows** keep audio playing in background tabs and minimized windows. Use the toolbar mini-player to control playback without leaving your current tab.
 
-Download prebuilt binaries from the [Releases](https://github.com/sanjaya999/nyx-browser/releases) page:
-- **Linux**: `.AppImage` and `.deb`
-- **Windows**: NSIS installer `.exe` and portable `.exe`
-- **Android**: `.apk`
+### Android
+
+Open the **⋮** menu at the bottom right to manage browsing data and preferences.
+
+| To… | Choose |
+| --- | --- |
+| Change the default search engine | **Search engine** → Google, DuckDuckGo, Brave Search, Startpage, or Bing |
+| Save a page | **Add bookmark**, then **Bookmarks** to reopen it. Long-press a bookmark to delete it. |
+| Review or clear visited pages | **History** → **Clear** to remove the list |
+| Manage saved logins | **Passwords & autofill** to view, copy, or delete a login |
+| Find downloaded files | **Downloads** to open the system downloads list |
+
+On an HTTPS sign-in page, Nyx can offer to save or update a password. When you return to the same origin, tap **Fill** and choose an account if you have more than one. Nyx encrypts saved logins on the device using Android Keystore.
+
+For uploads, tap the website’s file picker button to choose a file from your device.
+
+### Linux and Windows
+
+Tabs share the title bar with the window controls. The toolbar includes a rounded address bar and a progress indicator. Open the side drawer to change your search engine.
+
+## Development
+
+Nyx uses Electron and TypeScript on desktop and Kotlin with Android System WebView on Android. Both use filter data from the shared blocking package.
+
+| Source | What it contains |
+| --- | --- |
+| [Shared blocking engine](packages/adblock-core/) | Filter compiler, URL cleaning, HTTPS upgrades, page scripts, and test vectors |
+| [Android app](apps/android/) | Material 3 interface, WebView request filtering, password storage, and media playback service |
+| [Desktop app](apps/desktop/) | Electron window, tabs, mini-player, and per-session filtering with Ghostery’s ad blocker |
+| [Eclipse artwork](apps/desktop/resources/icon.svg) | SVG source for the desktop icon |
+
+The filter compiler combines EasyList, EasyPrivacy, uBlock Origin filters, Peter Lowe’s list, Fanboy Annoyances, AdGuard CNAME rules, and Nyx media rules. Bundled fallback lists are available for offline builds.
+
+Use the [Codespaces configuration](.devcontainer/) for cloud development. [GitHub Actions](.github/workflows/) builds Android, Linux, and Windows packages. The [release workflow](.github/workflows/release.yml) verifies the APK signature and publishes binaries to [GitHub Releases](https://github.com/sanjaya999/nyx-browser/releases).
