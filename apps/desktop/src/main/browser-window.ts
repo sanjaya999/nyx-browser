@@ -1,7 +1,8 @@
 import { allowWidevinePermission, widevineStatus } from './widevine';
 import { listingId } from './web-store';
 import { shellAsset, shellURL } from './shell-assets';
-import { app, BrowserWindow, dialog, session, type Session, type WebContents } from 'electron';
+import { app, BrowserWindow, dialog, Menu, session, type Session, type WebContents } from 'electron';
+import { editMenuTemplate } from './tab-menu';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { pageFailure } from './page-failure';
@@ -72,6 +73,12 @@ export class Browser {
     win.setMenu(null);
     win.webContents.on('will-navigate', e => e.preventDefault());
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    // Cut/copy/paste for the toolbar's text fields (the address bar asks for its own menu with Paste and go).
+    win.webContents.on('context-menu', (_event, params) => {
+      if (params.isEditable && !win.isDestroyed()) {
+        Menu.buildFromTemplate(editMenuTemplate(win.webContents, params.editFlags)).popup({ window: win });
+      }
+    });
     this.tabs = new TabManager(win, ses, profile, shields, this.refresh, this.shortcuts, this.openPrivate);
     this.tray = new PlaybackTray(this.tabs);
     win.on('close', event => this.confirmClose(event, profile));
@@ -183,6 +190,8 @@ export class Browser {
       if (input.type !== 'keyDown') return;
       const t = this.tabs;
       const key = input.key.toLowerCase();
+      const strip = t.current && this.stripShortcut(wc, input, key);
+      if (strip) { e.preventDefault(); strip(); this.refreshNow(); return; }
       if (input.alt || input.meta || !t.current) return;
       if (!input.control && !['escape', 'f5', 'f12'].includes(key)) return;
       const cycle = (step: number) => {
@@ -221,6 +230,30 @@ export class Browser {
       if (command) { e.preventDefault(); command(); this.refreshNow(); }
     });
   };
+
+  /** Chrome's tab, navigation and focus keys that the Ctrl-only table below cannot express. */
+  private stripShortcut(wc: WebContents, input: Electron.Input, key: string): (() => void) | undefined {
+    const t = this.tabs;
+    if (input.meta) return;
+    // Alt alone (AltGr arrives as Ctrl+Alt and must keep typing characters).
+    if (input.alt && !input.control && !input.shift) {
+      if (key === 'arrowleft') return () => { if (t.wc.navigationHistory.canGoBack()) t.wc.navigationHistory.goBack(); };
+      if (key === 'arrowright') return () => { if (t.wc.navigationHistory.canGoForward()) t.wc.navigationHistory.goForward(); };
+      if (key === 'home') return () => t.navigate(HOME);
+      if (key === 'd') return () => t.focusAddress();
+      return;
+    }
+    if (input.alt) return;
+    if (!input.control && !input.shift && key === 'f6') {
+      // F6 swaps focus between the address bar and the page.
+      return wc === this.win.webContents && t.current.url !== HOME ? () => t.wc.focus() : () => t.focusAddress();
+    }
+    if (!input.control) return;
+    if (input.shift && (key === 'pageup' || key === 'pagedown')) return () => t.shift(t.active, key === 'pageup' ? -1 : 1);
+    if (input.shift && key === 'w') return () => this.win.close();
+    if (!input.shift && key === 'f4') return () => t.close(t.active);
+    if (!input.shift && key === 'e') return () => t.focusAddress();
+  }
 
   refreshMemory(tier = pressurePolicy(systemFreeMB()).tier) {
     const { win, tabs } = this;

@@ -633,8 +633,7 @@ export class ExtensionApis {
     if (safeURL !== undefined) location.browser.tabs.navigateTab(location.localId, safeURL);
     if (props.active === true || props.highlighted === true) location.browser.tabs.select(location.localId);
     if (typeof props.pinned === 'boolean') {
-      const rawTab = location.browser.tabs.tabs.get(location.localId);
-      if (rawTab) rawTab.pinned = props.pinned;
+      location.browser.tabs.setPinned(location.localId, props.pinned);
       this.options.refresh();
     }
     if (typeof props.muted === 'boolean') location.browser.tabs.setMuted(location.localId, props.muted);

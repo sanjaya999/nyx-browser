@@ -55,9 +55,10 @@ svg, img { width: 18px; height: 18px; flex: none }
 #drag-space { flex: 1 0 56px; align-self: stretch; min-width: 56px }
 #tabs::-webkit-scrollbar { display: none }
 .tab {
-  position: relative; flex: 0 1 230px; min-width: 64px; height: 34px; padding: 0 6px 0 12px; gap: 8px;
-  border-radius: 10px 10px 0 0; color: var(--dim); cursor: default; transition: background-color .12s, color .12s;
+  position: relative; flex: 0 1 240px; min-width: 44px; height: 34px; padding: 0 6px 0 12px; gap: 8px;
+  border-radius: 10px 10px 0 0; color: var(--dim); cursor: default; transition: background-color .15s, color .15s;
 }
+.tab.active { z-index: 1 }
 .tab:hover { background: #ffffff09; color: var(--text) }
 /* Thin separators between inactive tabs, hidden next to the active / hovered tab. */
 .tab:not(.active)::after {
@@ -73,11 +74,32 @@ svg, img { width: 18px; height: 18px; flex: none }
 .tab.active::after { right: -10px; background: radial-gradient(circle at 100% 0, transparent 9.5px, var(--surface) 10px) }
 .tab img, .tab > svg { width: 16px; height: 16px }
 .tab > svg { color: var(--accent) }
-.tab span { flex: 1; font-size: 12.5px }
+.tab > .tab-icon { flex: none }
+.tab-title { flex: 1; font-size: 12.5px }
 .tab button { min-width: 22px; height: 22px; padding: 3px; border-radius: 6px; color: var(--dim) }
 .tab button svg { width: 14px; height: 14px }
-.tab > button:last-child { opacity: 0; transition: opacity .12s }
-.tab:hover > button:last-child, .tab.active > button:last-child { opacity: 1 }
+.tab > .close { opacity: .7; transition: opacity .15s, background-color .12s, color .12s }
+.tab:hover > .close, .tab.active > .close { opacity: 1 }
+/* Tabs shrink like Chrome's: the close button, then the title, give way as the strip fills.
+   chrome.ts sets .narrow / .tiny on #tabs from the measured tab width. */
+#tabs.narrow > .tab:not(.active):not(.pinned) > .close, #tabs.narrow > .tab:not(.pinned) > .tab-audio { display: none }
+#tabs.tiny > .tab:not(.pinned) { padding: 0; justify-content: center }
+#tabs.tiny > .tab:not(.pinned) > .tab-title { display: none }
+/* The active tab always keeps its close button; it gives up the icon instead. */
+#tabs.tiny > .tab.active:not(.pinned) > .tab-icon { display: none }
+/* Pinned tabs: icon only, fixed width, always left of the others. */
+.tab.pinned { flex: none; width: 44px; min-width: 44px; padding: 0; justify-content: center }
+.tab.pinned > .tab-title, .tab.pinned > .close, .tab.pinned > .tab-audio { display: none }
+.spinner {
+  display: block; width: 16px; height: 16px; border-radius: 50%;
+  border: 2px solid #8b96ff33; border-top-color: var(--accent); animation: nyx-spin .8s linear infinite;
+}
+@keyframes nyx-spin { to { transform: rotate(360deg) } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 2.4s } }
+/* Drag to reorder: neighbours slide out of the way, the dragged tab follows the pointer. */
+#tabs.frozen > .tab:not(.pinned) { flex: 0 0 var(--frozen-w) }
+#tabs.reordering > .tab:not([data-dragging]) { transition: transform .15s ease, background-color .15s, color .15s }
+.tab[data-dragging] { z-index: 2; background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px #ffffff10 }
 .tab.sleeping { opacity: .55 }
 .tab.sleeping:hover { opacity: .9 }
 .tab .sleep-badge { width: 15px; height: 15px; color: var(--accent) }
@@ -185,7 +207,7 @@ h3 { font-size: 14px; margin: 18px 0 8px }
 .row:hover { background: var(--hover) }
 .item { display: block; text-align: left; height: auto; padding: 7px 8px; color: var(--text) }
 .item small { display: block; margin-top: 3px }
-.tab span, strong, small, .item, h3 { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; min-width: 0 }
+.tab-title, strong, small, .item, h3 { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; min-width: 0 }
 .item { flex: 1 }
 .segments { padding: 4px; border-radius: 10px; background: var(--field); margin: 14px 0 }
 .segments button { flex: 1 }

@@ -5,7 +5,17 @@ import { app, clipboard, dialog, ipcMain, Menu } from 'electron';
 import { webURL } from './security';
 import type { Browser } from './browser-window';
 import { isMode } from './storage';
-import { HOME, hostname } from './url';
+import { HOME, hostname, parseAddress } from './url';
+import { editMenuTemplate, pasteAndGoLabel, tabMenuTemplate } from './tab-menu';
+import { inlineCompletion } from './omnibox';
+
+/** A popup position from the toolbar, or none for one at the cursor. */
+function menuPoint(raw: unknown): { x?: number; y?: number } {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const { x, y } = raw as Record<string, unknown>;
+  return typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y) &&
+    Math.abs(x) <= 100_000 && Math.abs(y) <= 100_000 ? { x: Math.round(x), y: Math.round(y) } : {};
+}
 
 export function installIPC(windows: Set<Browser>) {
   ipcMain.on('nyx:renderer-security', (event, sandboxed, isolated) => {
@@ -111,7 +121,9 @@ export function installIPC(windows: Set<Browser>) {
         const items = !browser.incognito && typeof arg === 'string' && arg.length <= 4096 ? p.suggest(arg) : [];
         t.suggestionCount = items.length;
         t.layout();
-        event.reply('nyx:suggestions', items);
+        // Inline completion follows the same privacy switches as the suggestion list.
+        const inline = items.length && typeof arg === 'string' ? inlineCompletion(arg, p.history) : '';
+        event.reply('nyx:suggestions', items, inline);
         return;
       }
       case 'suggestions': case 'rememberHistory': case 'autofill':
@@ -149,6 +161,43 @@ export function installIPC(windows: Set<Browser>) {
       case 'close': if (validId) t.close(arg); break;
       case 'mute': if (validId) t.mute(arg); break;
       case 'reopen': t.reopen(); break;
+      case 'moveTab':
+        if (!validId || !Number.isSafeInteger(forward) || forward < 0 || forward > 10_000) return;
+        t.move(arg, forward);
+        break;
+      case 'tabMenu': {
+        if (!validId || !t.tabs.has(arg)) return;
+        const done = () => { if (!browser.win.isDestroyed()) browser.refreshNow(); };
+        Menu.buildFromTemplate(tabMenuTemplate(t, arg, done)).popup({ window: browser.win, ...menuPoint(forward) });
+        return;
+      }
+      case 'addressMenu': {
+        const wc = browser.win.webContents;
+        const point = menuPoint(arg);
+        void clipboard.readText().catch(() => '').then(raw => {
+          if (browser.win.isDestroyed()) return;
+          const text = typeof raw === 'string' ? raw.trim() : '';
+          const label = pasteAndGoLabel(text);
+          const go = () => {
+            if (browser.win.isDestroyed() || !t.current) return;
+            t.navigate(text);
+            if (!browser.incognito) p.recordVisit({ url: t.current.url, title: text });
+            t.wc.focus();
+            browser.refreshNow();
+          };
+          Menu.buildFromTemplate(editMenuTemplate(wc, { canPaste: !!text }, label ? { label, go } : undefined))
+            .popup({ window: browser.win, ...point });
+        });
+        return;
+      }
+      case 'openAddress': {
+        // Alt+Enter: the typed address or search in a new foreground tab. Only web URLs come out of parseAddress.
+        if (typeof arg !== 'string' || arg.length > 32768 || !arg.trim()) return;
+        const target = parseAddress(arg, p.settings.engine).url;
+        if (target === HOME) t.create();
+        else if (webURL(target)) t.create(target);
+        break;
+      }
       case 'navigate':
         if (typeof arg === 'string' && arg.length <= 32768) {
           t.navigate(arg);

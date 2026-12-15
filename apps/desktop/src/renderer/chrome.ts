@@ -27,6 +27,7 @@
     previous: 'M5 5v14M19 5v14L8 12Z', next: 'M19 5v14M5 5v14l11-7Z',
     up: 'M6 15l6-6 6 6', down: 'M6 9l6 6 6-6',
     moon: 'M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z',
+    globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM3.5 9h17M3.5 15h17M12 3q-4.5 9 0 18M12 3q4.5 9 0 18',
   };
   function icon(name: string) {
     const ns = 'http://www.w3.org/2000/svg';
@@ -106,6 +107,8 @@
     btn(id).onclick = () => send(id);
   // Double-clicking an empty part of the strip is handled by the OS title bar; keep it from opening tabs.
   $('#drag-space').ondblclick = e => e.preventDefault();
+  // Middle-click in the strip never autoscrolls or pastes.
+  $('#strip').onmousedown = e => { if (e.button === 1) e.preventDefault(); };
   for (const id of ['previous','toggle','next'] as const) btn(id).onclick = () => send('media', id);
   btn('add-listing').onclick = () => {
     if (state.listing) send('addListing', state.listing.id);
@@ -121,10 +124,22 @@
   query.oninput = () => send('search', query.value, true, false);
   query.onkeydown = e => { if (e.key === 'Enter') send('search', query.value, !e.shiftKey, true); };
   const displayURL = () => active.url.startsWith('nyx:') ? '' : active.url;
+  /** Unfocused, the address bar hides https:// and www. like Chrome; the lock icon carries the security state. */
+  const shortURL = () => {
+    const full = displayURL();
+    if (!/^https:\/\//i.test(full)) return full;
+    let rest = full.slice(8);
+    if (/^www\.[^/?#]*\./i.test(rest)) rest = rest.slice(4);
+    return rest.replace(/^([^/?#]+)\/$/, '$1');
+  };
+  const showURL = () => { url.value = document.activeElement === url ? displayURL() : shortURL(); };
   const suggestions = $('#suggestions');
   let cursor = -1;
   let results: Entry[] = [];
-  window.nyxChrome.onSuggestions(items => {
+  // What the user typed, without the inline completion, and whether the last edit may be completed.
+  let typed = '';
+  let completing = false;
+  window.nyxChrome.onSuggestions((items, inline) => {
     cursor = -1;
     results = items;
     suggestions.hidden = !items.length;
@@ -134,10 +149,29 @@
       row.replaceChildren(node('strong', entry.title), node('small', entry.url));
       return row;
     }));
+    if (completing && inline && document.activeElement === url && url.value === typed &&
+        url.selectionStart === typed.length && url.selectionEnd === typed.length &&
+        inline.length > typed.length && inline.toLowerCase().startsWith(typed.toLowerCase())) {
+      url.value = typed + inline.slice(typed.length);
+      url.setSelectionRange(typed.length, url.value.length);
+    }
   });
-  url.onfocus = () => { url.select(); send('suggest', ''); };
-  url.oninput = () => send('suggest', url.value);
-  url.onblur = () => { send('suggest', null); if (active) url.value = displayURL(); };
+  // Select everything on the first click, but let a drag select part of the address.
+  let clickFocus = false;
+  url.onmousedown = () => { clickFocus = document.activeElement !== url; };
+  url.onmouseup = e => {
+    if (clickFocus && url.selectionStart === url.selectionEnd) { e.preventDefault(); url.select(); }
+    clickFocus = false;
+  };
+  url.onfocus = () => { url.value = displayURL(); typed = url.value; url.select(); send('suggest', ''); };
+  url.oninput = e => {
+    typed = url.value;
+    const input = e as InputEvent;
+    completing = input.inputType === 'insertText' && !input.isComposing;
+    send('suggest', url.value);
+  };
+  url.onblur = () => { completing = false; send('suggest', null); if (active) url.value = shortURL(); };
+  url.oncontextmenu = e => { e.preventDefault(); send('addressMenu', { x: e.clientX, y: e.clientY }); };
   url.onkeydown = e => {
     if (e.isComposing) return;
     if (results.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
@@ -146,8 +180,20 @@
         (cursor <= 0 ? results.length : cursor) - 1;
       [...suggestions.children].forEach((el, i) => el.classList.toggle('selected', i === cursor));
     }
-    if (e.key === 'Enter') { send('navigate', results[cursor]?.url ?? url.value); url.blur(); }
-    if (e.key === 'Escape') { url.value = displayURL(); url.select(); send('suggest', null); }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      let value = results[cursor]?.url ?? url.value;
+      if (e.ctrlKey && cursor < 0) {
+        // Ctrl+Enter: "example" -> www.example.com, ignoring any inline completion.
+        const plain = url.selectionEnd === url.value.length && url.selectionStart !== url.selectionEnd
+          ? url.value.slice(0, url.selectionStart ?? 0) : url.value;
+        const word = plain.trim();
+        if (/^[^\s./:?#@]+$/.test(word)) value = 'www.' + word + '.com';
+      }
+      send(e.altKey ? 'openAddress' : 'navigate', value);
+      url.blur();
+    }
+    if (e.key === 'Escape') { url.value = displayURL(); typed = url.value; url.select(); send('suggest', null); }
   };
   focusAddress(() => {
     url.focus();
@@ -159,7 +205,7 @@
     const mb = memory?.tabMB[tab.id];
     const usage = tab.sleeping ? 'Sleeping · Click to wake'
       : mb === undefined ? 'Measuring RAM…' : Math.round(mb) + ' MB · Renderer process';
-    return usage + '\n' + tab.url;
+    return (tab.error || tab.title) + '\n' + usage + '\n' + tab.url;
   }
 
   function updateMemory() {
@@ -185,36 +231,166 @@
     memory = report;
     if (!state) return;
     updateMemory();
-    const tabs = $('#tabs').children;
-    state.tabs.forEach((tab, index) => { (tabs[index] as HTMLElement).title = tabTitle(tab); });
+    for (const tab of state.tabs) { const el = tabEls.get(tab.id); if (el) el.title = tabTitle(tab); }
   });
   onPurged(slept => {
     purgeResult = slept === 1 ? '1 tab put to sleep.' : slept + ' tabs put to sleep.';
     if (state?.panel === 'shields' || state?.panel === 'settings') $('#purge-result').textContent = purgeResult;
   });
 
-  function tabElement(tab: TabInfo) {
-    const el = node('div', '', 'tab' + (tab.id === state.active ? ' active' : '') + (tab.sleeping ? ' sleeping' : ''));
-    el.onclick = () => send('switch', tab.id);
-    el.onauxclick = e => { if (e.button === 1) send('close', tab.id); };
-    el.title = tabTitle(tab);
-    if (tab.sleeping) {
-      const badge = icon('moon');
-      badge.classList.add('sleep-badge');
-      el.append(badge);
-    } else if (tab.icon.startsWith('https://')) {
-      const img = node('img');
-      img.referrerPolicy = 'no-referrer';
-      img.src = tab.icon;
-      img.onerror = () => img.replaceWith(icon('moon'));
-      el.append(img);
-    } else el.append(icon('moon'));
-    el.append(node('span', tab.error || tab.title));
-    if (!tab.sleeping && (tab.audible || tab.muted || state.player?.id === tab.id))
-      el.append(button(tab.muted ? 'Unmute' : 'Mute', () => send('mute', tab.id), tab.muted ? 'muted' : 'sound'));
-    el.append(button('Close tab', () => send('close', tab.id), 'close'));
+  // Tab elements are kept per id, so a state push while the mouse is down never replaces the tab being dragged.
+  const tabEls = new Map<number, HTMLElement>();
+  const strip = $('#tabs');
+  interface TabDrag {
+    id: number; el: HTMLElement; pointer: number; startX: number; started: boolean;
+    els: HTMLElement[]; rects: DOMRect[]; from: number; to: number; min: number; max: number;
+  }
+  let drag: TabDrag | null = null;
+  let tabsDirty = false;
+
+  function startDrag(e: PointerEvent, id: number, el: HTMLElement) {
+    if (e.button !== 0 || (e.target as Element).closest('button')) return;
+    // Chrome activates a tab on press, not on release.
+    if (id !== state.active) send('switch', id);
+    const els = [...strip.children] as HTMLElement[];
+    const from = els.indexOf(el);
+    if (from < 0) return;
+    const pinned = els.filter(other => other.classList.contains('pinned')).length;
+    const isPinned = el.classList.contains('pinned');
+    drag = {
+      id, el, pointer: e.pointerId, startX: e.clientX, started: false, els,
+      rects: els.map(other => other.getBoundingClientRect()), from, to: from,
+      min: isPinned ? 0 : pinned, max: isPinned ? pinned - 1 : els.length - 1,
+    };
+    el.setPointerCapture(e.pointerId);
+  }
+
+  function moveDrag(e: PointerEvent) {
+    const d = drag;
+    if (!d || e.pointerId !== d.pointer) return;
+    const offset = e.clientX - d.startX;
+    if (!d.started) {
+      if (Math.abs(offset) < 5) return;
+      d.started = true;
+      d.el.dataset.dragging = '';
+      strip.classList.add('reordering');
+    }
+    const r = d.rects;
+    const self = r[d.from];
+    // Pinned and unpinned tabs each reorder only inside their own group.
+    const dx = Math.max(r[d.min].left - self.left, Math.min(r[d.max].right - self.right, offset));
+    const center = self.left + self.width / 2 + dx;
+    let to = d.from;
+    for (let i = d.from + 1; i <= d.max; i++) if (center > r[i].left + r[i].width / 2) to = i;
+    for (let i = d.from - 1; i >= d.min; i--) if (center < r[i].left + r[i].width / 2) to = i;
+    d.to = to;
+    d.el.style.transform = 'translateX(' + dx + 'px)';
+    d.els.forEach((other, i) => {
+      if (other === d.el) return;
+      const shift = i > d.from && i <= to ? -self.width : i < d.from && i >= to ? self.width : 0;
+      other.style.transform = shift ? 'translateX(' + shift + 'px)' : '';
+    });
+  }
+
+  function endDrag(e: PointerEvent, cancel: boolean) {
+    const d = drag;
+    if (!d || e.pointerId !== d.pointer) return;
+    drag = null;
+    strip.classList.remove('reordering');
+    delete d.el.dataset.dragging;
+    for (const other of d.els) other.style.transform = '';
+    const moved = d.started && !cancel && d.to !== d.from && d.el.isConnected;
+    if (moved) {
+      // Show the drop at once; the state push that follows confirms the same order.
+      if (d.to > d.from) d.els[d.to].after(d.el); else d.els[d.to].before(d.el);
+      send('moveTab', d.id, d.to);
+    }
+    if (tabsDirty && !moved) renderTabs();
+    tabsDirty = false;
+  }
+
+  // Closing with the mouse keeps tab widths until the pointer leaves the strip, so the next
+  // close button lands under the cursor (Chrome does the same).
+  function freezeWidths() {
+    const sample = [...strip.children].find(el => !el.classList.contains('pinned'));
+    if (!sample) return;
+    strip.style.setProperty('--frozen-w', sample.getBoundingClientRect().width + 'px');
+    strip.classList.add('frozen');
+  }
+  strip.onmouseleave = () => strip.classList.remove('frozen');
+
+  function tabElement(id: number) {
+    const el = node('div', '', 'tab');
+    el.setAttribute('role', 'tab');
+    el.onpointerdown = e => startDrag(e, id, el);
+    el.onpointermove = moveDrag;
+    el.onpointerup = e => endDrag(e, false);
+    el.onpointercancel = e => endDrag(e, true);
+    // Middle-click closes; keep it from starting autoscroll.
+    el.onmousedown = e => { if (e.button === 1) e.preventDefault(); };
+    el.onauxclick = e => { if (e.button === 1) { e.preventDefault(); freezeWidths(); send('close', id); } };
+    el.ondblclick = e => e.preventDefault();
+    el.oncontextmenu = e => { e.preventDefault(); send('tabMenu', id, { x: e.clientX, y: e.clientY }); };
     return el;
   }
+
+  function fillTab(el: HTMLElement, tab: TabInfo) {
+    const isActive = tab.id === state.active;
+    el.className = 'tab' + (isActive ? ' active' : '') + (tab.sleeping ? ' sleeping' : '') + (tab.pinned ? ' pinned' : '');
+    el.setAttribute('aria-selected', String(isActive));
+    el.title = tabTitle(tab);
+    let favicon: Element;
+    if (tab.sleeping) {
+      favicon = icon('moon');
+      favicon.classList.add('sleep-badge');
+    } else if (tab.loading && !tab.error) {
+      favicon = node('span', '', 'spinner');
+      // Keep every spinner in phase across redraws instead of restarting the turn.
+      (favicon as HTMLElement).style.animationDelay = -(performance.now() % 800) + 'ms';
+    } else if (tab.icon.startsWith('https://')) {
+      const img = node('img');
+      img.alt = '';
+      img.referrerPolicy = 'no-referrer';
+      img.src = tab.icon;
+      img.onerror = () => { const fallback = icon('globe'); fallback.classList.add('tab-icon'); img.replaceWith(fallback); };
+      favicon = img;
+    } else favicon = icon('globe');
+    favicon.classList.add('tab-icon');
+    const parts: Node[] = [favicon, node('span', tab.error || tab.title, 'tab-title')];
+    if (!tab.sleeping && (tab.audible || tab.muted || state.player?.id === tab.id)) {
+      const audio = button(tab.muted ? 'Unmute tab' : 'Mute tab', () => send('mute', tab.id), tab.muted ? 'muted' : 'sound');
+      audio.classList.add('tab-audio');
+      parts.push(audio);
+    }
+    const close = button('Close tab (Ctrl+W)', () => { freezeWidths(); send('close', tab.id); }, 'close');
+    close.classList.add('close');
+    parts.push(close);
+    el.replaceChildren(...parts);
+  }
+
+  function renderTabs() {
+    const ids = new Set(state.tabs.map(tab => tab.id));
+    for (const tab of state.tabs) {
+      let el = tabEls.get(tab.id);
+      if (!el) { el = tabElement(tab.id); tabEls.set(tab.id, el); }
+      fillTab(el, tab);
+    }
+    // Reorder, add and remove only once the user lets go of a dragged tab.
+    if (drag?.started) { tabsDirty = true; return; }
+    for (const [id, el] of tabEls) if (!ids.has(id)) { el.remove(); tabEls.delete(id); }
+    const order = state.tabs.map(tab => tabEls.get(tab.id)!);
+    if (order.length !== strip.children.length || order.some((el, i) => strip.children[i] !== el)) strip.replaceChildren(...order);
+    sizeTabs();
+  }
+
+  /** Mark how narrow the unpinned tabs are; hiding their parts never changes their width, so this cannot loop. */
+  function sizeTabs() {
+    const sample = [...strip.children].find(el => !el.classList.contains('pinned'));
+    const width = sample ? sample.getBoundingClientRect().width : Infinity;
+    strip.classList.toggle('narrow', width < 100);
+    strip.classList.toggle('tiny', width < 60);
+  }
+  new ResizeObserver(sizeTabs).observe(strip);
 
   function bookmarkChip(entry: Entry) {
     const el = node('button');
@@ -494,10 +670,10 @@
     if (probe && !state.private) void probeWidevine();
     active = state.tabs.find(t => t.id === state.active)!;
     const tabsKey = JSON.stringify([state.active, state.player?.id,
-      state.tabs.map(t => [t.id, t.title, t.url, t.icon, t.error, t.audible, t.muted, t.sleeping])]);
+      state.tabs.map(t => [t.id, t.title, t.url, t.icon, t.error, t.audible, t.muted, t.sleeping, t.pinned, t.loading])]);
     if (lastTabs !== tabsKey) {
       lastTabs = tabsKey;
-      $('#tabs').replaceChildren(...state.tabs.map(tabElement));
+      renderTabs();
     }
     const extensionActionList = state.private ? [] : state.extensionActions ?? [];
     const extensionActionKey = JSON.stringify(extensionActionList);
@@ -507,7 +683,7 @@
     }
     if (switched && document.activeElement === url) send('suggest', null);
     if (switched) $('.tab.active').scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    if (switched || document.activeElement !== url) url.value = displayURL();
+    if (switched || document.activeElement !== url) showURL();
     url.placeholder = 'Search ' + state.engine + ' or enter address';
     $('main').hidden = !state.failure;
     if (state.failure) {
