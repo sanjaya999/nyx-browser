@@ -19,7 +19,7 @@ env:
 jobs:
   linux:
     name: Package Linux (.deb & .AppImage)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +48,17 @@ jobs:
           npm run test:desktop
           npm run build:desktop
           npm --workspace=@nyx/desktop run pack:linux
+      - name: Check the release AppImage and installed Debian toolbar
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb imagemagick >/dev/null
+          mkdir -p smoke
+          image=(apps/desktop/release/*.AppImage)
+          test "${#image[@]}" -eq 1
+          xvfb-run -a -s "-screen 0 1280x800x24" bash .github/scripts/desktop-smoke.sh "${image[0]}" smoke/appimage
+          sudo apt-get install -y ./apps/desktop/release/*.deb
+          xvfb-run -a -s "-screen 0 1280x800x24" bash .github/scripts/desktop-smoke.sh
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux
@@ -87,6 +98,10 @@ jobs:
           npm run test:desktop
           npm run build:desktop
           npm --workspace=@nyx/desktop run pack:win
+      - name: Check the release Windows installer and address field
+        timeout-minutes: 3
+        shell: pwsh
+        run: ./.github/scripts/windows-smoke.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
@@ -185,5 +200,5 @@ jobs:
             PRE=""; case "$TAG" in *-*) PRE="--prerelease";; esac
             gh release create "$TAG" release-files/* $PRE \
               --title "Nyx Browser $TAG" \
-              --notes "Nyx Browser multi-platform release (Debian/Ubuntu .deb & .AppImage, Windows .exe, signed Android .apk) with strict Brave/uBlock-Origin-grade ad blocking and rock-solid background music playback."
+              --generate-notes
           fi

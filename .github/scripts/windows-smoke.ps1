@@ -56,7 +56,13 @@ try {
     $null = Find-NyxControl 'Menu and settings'
     $null = Find-NyxControl 'New tab'
     $value = $address.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+    $address.SetFocus()
     $value.SetValue('example.org')
+    # Chromium reports accessibility changes from its renderer asynchronously.
+    for ($attempt = 0; $attempt -lt 50; $attempt++) {
+        Start-Sleep -Milliseconds 100
+        if ($value.Current.Value -eq 'example.org') { break }
+    }
     if ($value.Current.Value -ne 'example.org') { throw 'Address field did not accept input' }
     Write-Output 'Verified visible tab, menu and editable address field.'
     Write-Output "Installed Nyx running with $($renderers.Count) renderer processes."
