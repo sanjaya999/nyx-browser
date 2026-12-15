@@ -5,7 +5,7 @@ import { app, clipboard, dialog, ipcMain, Menu } from 'electron';
 import { webURL } from './security';
 import type { Browser } from './browser-window';
 import { isMode } from './storage';
-import { hostname } from './url';
+import { HOME, hostname } from './url';
 
 export function installIPC(windows: Set<Browser>) {
   ipcMain.on('nyx:renderer-security', (event, sandboxed, isolated) => {
@@ -136,7 +136,11 @@ export function installIPC(windows: Set<Browser>) {
       }
       case 'mediaProbe': console.info('NYX_WIDEVINE=' + formatWidevineProbe(arg).log); return;
       case 'toolbarReady': console.info('NYX_TOOLBAR_READY=ok'); return;
-      case 'ready': t.focusAddress(); browser.refreshMemory(); break;
+      case 'ready':
+        // A restored page keeps focus; a fresh window starts typing in the address bar.
+        if (t.current.url === HOME) t.focusAddress(); else t.wc.focus();
+        browser.refreshMemory();
+        break;
       case 'new': t.create(); break;
       case 'private': browser.openPrivate(); break;
       case 'newWindow': if (browser.openNormal) browser.openNormal(); else return; break;

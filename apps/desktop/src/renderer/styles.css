@@ -42,8 +42,10 @@ svg, img { width: 18px; height: 18px; flex: none }
 /* ---------- Title bar / tab strip ---------- */
 /* Since Electron 44 Chromium no longer cascades app-region the old way, so every box that covers
    empty title-bar space declares drag itself, and only interactive controls opt out. */
-#strip, #tabs, #drag-space { -webkit-app-region: drag; app-region: drag }
-#strip button, .tab, .tab *, #private { -webkit-app-region: no-drag; app-region: no-drag }
+#strip, #tabs, #drag-space, nav, #bookmarks-bar { -webkit-app-region: drag; app-region: drag }
+#strip button, .tab, .tab *, #private, nav > *, #address, #address *, #bookmarks-bar > * {
+  -webkit-app-region: no-drag; app-region: no-drag
+}
 #strip {
   height: var(--strip-h); padding: 0 var(--controls-w) 0 8px; gap: 4px;
   background: var(--frame);

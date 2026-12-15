@@ -28,7 +28,7 @@ export const NEW_TAB_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-s
 export function newTabPage(profile: Storage, incognito: boolean): string {
   const tiles = incognito || !profile.settings.rememberHistory ? [] : newTabTiles(profile);
   const grid = tiles.map(tile => {
-    const letter = escapeHTML((tile.host[0] || '?').toUpperCase());
+    const letter = escapeHTML(((tile.title.trim() || tile.host)[0] || '?').toUpperCase());
     const preview = tile.thumbnail
       ? `<img src="${tile.thumbnail}" alt="">`
       : `<span class="letter">${letter}</span>`;
