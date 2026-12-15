@@ -102,6 +102,7 @@ export function installIPC(windows: Set<Browser>) {
         }
         break;
       }
+      case 'toolbarReady': console.info('NYX_TOOLBAR_READY=ok'); return;
       case 'ready': t.focusAddress(); browser.refreshMemory(); break;
       case 'new': t.create(); break;
       case 'private': browser.openPrivate(); break;

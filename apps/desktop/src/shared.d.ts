@@ -45,7 +45,7 @@ interface Actions {
   panel: [Panel | null]; mode: [Mode]; keepAlive: [boolean]; tray: [boolean];
   memorySaver: [boolean]; sleepIdle: []; engine: [Engine];
   find: [boolean]; search: [string, boolean, boolean]; media: [MediaCommand];
-  cancel: [number]; reveal: [number]; ready: [];
+  cancel: [number]; reveal: [number]; ready: []; toolbarReady: [];
 }
 interface Window {
   nyxChrome: {

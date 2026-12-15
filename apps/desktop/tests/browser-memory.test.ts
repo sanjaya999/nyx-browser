@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
-import { app, ipcMain, session } from 'electron';
+import { app, ipcMain, session as electronSession } from 'electron';
 import { Browser } from '../src/main/browser-window';
 import { installIPC } from '../src/main/ipc';
 import { pressurePolicy } from '../src/main/memory-manager';
@@ -13,6 +13,7 @@ vi.mock('electron', async () => {
   class Contents extends EventEmitter {
     id = ++nextId;
     mainFrame = {};
+    session = { protocol: { handle: vi.fn(), unhandle: vi.fn() } };
     url = '';
     navigationHistory = { canGoBack: () => false, canGoForward: () => false };
     getURL() { return this.url; }
@@ -42,7 +43,7 @@ vi.mock('electron', async () => {
     isMinimized = () => false;
     setMenu = vi.fn();
     getContentBounds = () => ({ width: 1260, height: 840 });
-    loadFile = vi.fn();
+    loadURL = vi.fn().mockResolvedValue(undefined);
   }
   class WebContentsView {
     webContents = new Contents();
@@ -73,7 +74,7 @@ describe('desktop memory and state IPC', () => {
     attach: vi.fn(), track: vi.fn(), count: () => blocked, forget: vi.fn(),
     begin: (_ses: unknown, _id: number, url: string) => url,
   };
-  const ses = session.fromPartition('persist:nyx');
+  const ses = electronSession.fromPartition('persist:nyx');
 
   beforeEach(() => {
     vi.useFakeTimers();

@@ -1,4 +1,5 @@
-import { app, BrowserWindow, session, type WebContents } from 'electron';
+import { shellAsset, shellURL } from './shell-assets';
+import { app, BrowserWindow, dialog, session, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { pageFailure } from './page-failure';
@@ -53,6 +54,8 @@ export class Browser {
         { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } });
     });
     const { win } = this;
+    const shellProtocol = win.webContents.session.protocol;
+    shellProtocol.handle('nyx', shellAsset);
     win.setMenu(null);
     win.webContents.on('will-navigate', e => e.preventDefault());
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -79,6 +82,7 @@ export class Browser {
     win.on('restore', () => this.refreshMemory());
     win.once('closed', () => {
       this.disposed = true;
+      shellProtocol.unhandle('nyx');
       clearTimeout(this.pending);
       this.tabs.dispose();
       shared.windows.delete(this);
@@ -91,7 +95,12 @@ export class Browser {
       }
       if (incognito) void ses.clearStorageData();
     });
-    void win.loadFile(join(__dirname, '../renderer/index.html'));
+    void win.loadURL(shellURL).catch(error => {
+      if (this.disposed || win.isDestroyed()) return;
+      console.error('Nyx toolbar failed to load', error);
+      dialog.showErrorBox('Nyx could not load its toolbar', 'Reinstall Nyx from the official release and open the new installation.');
+      win.destroy();
+    });
     this.tabs.create();
   }
 

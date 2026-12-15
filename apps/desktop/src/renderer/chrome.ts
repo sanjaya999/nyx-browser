@@ -347,6 +347,7 @@
   }
 
   filter.oninput = drawPanel;
+  let toolbarReady = false;
   subscribe(next => {
     const switched = state?.active !== next.active;
     const sleepChanged = state?.sleepingCount !== next.sleepingCount;
@@ -417,6 +418,11 @@
     if ((state.panel === 'shields' || state.panel === 'settings') && /^https?:/.test(active.url))
       $('.metric').textContent = active.blocked + ' blocked in this tab';
     if (panelChanged || sleepChanged) updateMemory();
+    if (!toolbarReady && url.getBoundingClientRect().width > 0 &&
+        $('.tab.active').getBoundingClientRect().height > 0 && btn('menu').getBoundingClientRect().width > 0) {
+      toolbarReady = true;
+      send('toolbarReady');
+    }
   });
   send('ready');
 })();

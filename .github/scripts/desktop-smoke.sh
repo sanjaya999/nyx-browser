@@ -8,6 +8,7 @@ trap 'kill "$pid" 2>/dev/null || true' EXIT
 sleep 15
 kill -0 "$pid" || { cat "$log.log"; exit 1; }
 if grep -q 'ERR_FILE_NOT_FOUND' "$log.log"; then cat "$log.log"; exit 1; fi
+grep -q 'NYX_TOOLBAR_READY=ok' "$log.log" || { cat "$log.log"; exit 1; }
 grep -q 'NYX_PROTECTED_RENDERER=shell' "$log.log" || { cat "$log.log"; exit 1; }
 grep -q 'NYX_PROTECTED_RENDERER=tab' "$log.log" || { cat "$log.log"; exit 1; }
 import -window root "$log.png"
