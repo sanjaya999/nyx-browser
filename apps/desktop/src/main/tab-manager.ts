@@ -1,6 +1,8 @@
 import { WebContentsView, powerSaveBlocker, type BrowserWindow, type Session, type WebContents } from 'electron';
 import { MediaHub } from './audio-manager';
-import { MemoryManager, type MemoryTabSnapshot } from './memory-manager';
+import {
+  MemoryManager, canHibernateTab, isInternalOrBlankUrl, pressurePolicy, systemFreeMB, type MemoryTabSnapshot,
+} from './memory-manager';
 import type { Storage } from './storage';
 import type { NyxBlockingContext } from './shields';
 import { parseAddress, HOME } from './url';
@@ -16,6 +18,7 @@ interface Tab {
   savedBlocked: number;
   sleeping: boolean;
   pinned: boolean;
+  muted: boolean;
   lastActiveAt: number;
 }
 
@@ -30,13 +33,14 @@ export class TabManager {
   private closed: string[] = [];
   private wcToTab = new Map<number, number>();
   private nextId = 1;
-  private lastCacheTrimAt = 0;
+  private lastCacheTrimAt = -Infinity;
+  private critical = false;
+  private trimming?: Promise<void>;
 
   constructor(readonly win: BrowserWindow, private ses: Session, readonly profile: Storage,
     private shields: NyxBlockingContext, private changed: () => void,
     private shortcuts: (wc: WebContents) => void) {
     win.on('resize', () => this.layout());
-    this.memory.start(() => this.sweepIdleTabs());
   }
 
   get current() { return this.tabs.get(this.active)!; }
@@ -98,7 +102,7 @@ export class TabManager {
           title: tab.title || (tab.url === HOME ? 'New tab' : tab.url),
           icon: tab.icon,
           error: tab.error,
-          muted: false,
+          muted: tab.muted,
           audible: false,
           loading: false,
           back: false,
@@ -138,6 +142,8 @@ export class TabManager {
     tab.wcId = wcId;
     tab.sleeping = false;
     this.wcToTab.set(wcId, id);
+    this.shields.track(wcId);
+    if (tab.muted) wc.setAudioMuted(true);
     this.win.contentView.addChildView(view);
     wc.setBackgroundThrottling(id !== this.active && !this.isTabPlayingMedia(id));
     this.shortcuts(wc);
@@ -170,10 +176,11 @@ export class TabManager {
       if (!e.isMainFrame || e.isSameDocument) return;
       tab.url = e.url;
       tab.icon = tab.error = '';
-      this.media.remove(id);
-      this.updateBackgroundThrottling();
     });
     wc.on('did-navigate', (_, url) => {
+      // An aborted navigation leaves the old document and its player alive.
+      this.media.remove(id);
+      this.updateBackgroundThrottling();
       this.shields.committed(wcId);
       tab.url = url;
       this.changed();
@@ -184,9 +191,7 @@ export class TabManager {
     wc.on('did-finish-load', () => {
       if (wc.getTitle()) tab.title = wc.getTitle();
       if (this.ses.isPersistent() && !tab.error && /^https?:/.test(wc.getURL())) {
-        this.profile.history.unshift({ title: wc.getTitle() || tab.url, url: wc.getURL() });
-        this.profile.history.splice(2000);
-        this.profile.save();
+        this.profile.recordVisit({ title: wc.getTitle() || tab.url, url: wc.getURL() });
       }
       this.changed();
     });
@@ -229,6 +234,7 @@ export class TabManager {
       savedBlocked: 0,
       sleeping: false,
       pinned: false,
+      muted: false,
       lastActiveAt: Date.now(),
     };
     this.tabs.set(id, tab);
@@ -246,88 +252,105 @@ export class TabManager {
     void wc.loadURL(url).catch(() => {});
   }
 
-  hibernate(id: number): boolean {
-    const tab = this.tabs.get(id);
-    if (!tab || tab.sleeping || !tab.view) return false;
-    const wc = tab.view.webContents;
-    if (
-      id === this.active ||
-      this.isTabPlayingMedia(id) ||
-      tab.pinned ||
-      (!wc.isDestroyed() && wc.isLoading())
-    ) {
-      return false;
-    }
-    if (!wc.isDestroyed()) {
-      tab.title = wc.getTitle() || tab.title || (tab.url === HOME ? 'New tab' : tab.url);
-      if (!tab.error && wc.getURL()) tab.url = wc.getURL();
-    }
-    if (tab.wcId !== null) {
-      tab.savedBlocked += this.shields.count(tab.wcId);
-      this.shields.forget(tab.wcId);
-      this.wcToTab.delete(tab.wcId);
-    }
-    const view = tab.view;
+  private detachView(tab: Tab) {
+    const { view, wcId } = tab;
     tab.view = null;
     tab.wcId = null;
-    tab.sleeping = true;
-    this.media.remove(id);
+    if (wcId !== null) {
+      this.shields.forget(wcId);
+      this.wcToTab.delete(wcId);
+    }
+    this.media.remove(tab.id);
+    if (!view) return;
     if (!this.win.isDestroyed()) this.win.contentView.removeChildView(view);
-    if (!wc.isDestroyed()) wc.close();
+    const wc = view.webContents;
+    if (!wc.isDestroyed()) {
+      wc.removeAllListeners();
+      wc.close();
+    }
+  }
+
+  private snapshot(tab: Tab): MemoryTabSnapshot {
+    const wc = tab.view?.webContents;
+    const live = wc && !wc.isDestroyed() ? wc : undefined;
+    return {
+      id: tab.id,
+      url: tab.url,
+      active: tab.id === this.active,
+      audible: this.media.audible.has(tab.id) || !!live?.isCurrentlyAudible(),
+      playing: !!this.media.states.get(tab.id)?.playing,
+      loading: !!live?.isLoading(),
+      pinned: tab.pinned,
+      sleeping: tab.sleeping || !live,
+      lastActiveAt: tab.lastActiveAt,
+    };
+  }
+
+  hibernate(id: number): boolean {
+    const tab = this.tabs.get(id);
+    // Recheck live playback and loading at the point of teardown, even for manual purge.
+    if (!tab?.view || !canHibernateTab(this.snapshot(tab))) return false;
+    const wc = tab.view.webContents;
+    const url = wc.getURL();
+    if (isInternalOrBlankUrl(url)) return false;
+    tab.title = wc.getTitle() || tab.title || tab.url;
+    if (!tab.error) tab.url = url;
+    tab.muted = wc.isAudioMuted();
+    tab.savedBlocked += this.shields.count(wc.id);
+    tab.sleeping = true;
+    this.detachView(tab);
     return true;
   }
 
-  private snapshotTabs(): MemoryTabSnapshot[] {
-    return Array.from(this.tabs, ([id, tab]) => {
-      const wc = tab.view?.webContents;
-      return {
-        id,
-        url: tab.url,
-        active: id === this.active,
-        audible: this.media.audible.has(id),
-        playing: this.isTabPlayingMedia(id),
-        loading: !!wc && !wc.isDestroyed() && wc.isLoading(),
-        pinned: tab.pinned,
-        sleeping: tab.sleeping,
-        lastActiveAt: tab.lastActiveAt,
-      };
-    });
+  // Iterate the live view index so a long list of sleeping tabs costs nothing per sweep.
+  private liveSnapshots() {
+    return Array.from(this.wcToTab.values(), id => this.snapshot(this.tabs.get(id)!));
   }
 
-  sweepIdleTabs(): number {
-    if (this.win.isDestroyed()) return 0;
-    const ids = this.memory.evaluate(this.snapshotTabs(), this.profile.settings.memorySaver);
+  rendererPids() {
+    const pids = new Map<number, number>();
+    for (const id of this.wcToTab.values()) {
+      const wc = this.tabs.get(id)?.view?.webContents;
+      if (wc && !wc.isDestroyed()) pids.set(id, wc.getOSProcessId());
+    }
+    return pids;
+  }
+
+  private sleepSelected(ids: number[]) {
     let slept = 0;
-    for (const id of ids) {
-      if (this.hibernate(id)) slept++;
-    }
-    if (slept > 0) {
-      this.trimSessionCache();
-      this.changed();
-    }
+    for (const id of ids) if (this.hibernate(id)) slept++;
+    if (slept) this.changed();
+    return slept;
+  }
+
+  sweepIdleTabs(policy = pressurePolicy(systemFreeMB())): number {
+    if (this.win.isDestroyed() || !this.profile.settings.memorySaver) return 0;
+    const tabs = this.liveSnapshots();
+    const slept = this.sleepSelected(this.memory.evaluate(tabs, true, Date.now(), policy));
+    const critical = policy.tier === 'critical';
+    // Trim immediately on entry, then at most once per critical idle period.
+    if (critical) this.trimSessionCache(!this.critical, policy.idleTimeoutMs);
+    else if (slept) this.trimSessionCache();
+    this.critical = critical;
     return slept;
   }
 
   sleepIdleTabsNow(): number {
     if (this.win.isDestroyed()) return 0;
-    const ids = this.memory.evaluateSleepNow(this.snapshotTabs());
-    let slept = 0;
-    for (const id of ids) {
-      if (this.hibernate(id)) slept++;
-    }
-    if (slept > 0) {
-      this.trimSessionCache(true);
-      this.changed();
-    }
+    const tabs = this.liveSnapshots();
+    const slept = this.sleepSelected(this.memory.evaluateSleepNow(tabs));
+    this.trimSessionCache(true);
     return slept;
   }
 
-  private trimSessionCache(force = false) {
+  private trimSessionCache(force = false, interval = 120_000) {
     const now = Date.now();
-    if (!force && now - this.lastCacheTrimAt < 120_000) return;
+    if (this.trimming || (!force && now - this.lastCacheTrimAt < interval)) return;
     this.lastCacheTrimAt = now;
-    // Clear compiled code caches only; never touches cookies, logins, or storage.
-    void this.ses.clearCodeCaches({}).catch(() => {});
+    // Only compiled code, never cookies, logins, media, or site storage.
+    this.trimming = this.ses.clearCodeCaches({}).catch(() => {}).finally(() => {
+      this.trimming = undefined;
+    });
   }
 
   focusAddress() {
@@ -393,19 +416,8 @@ export class TabManager {
     this.tabs.delete(id);
     this.closed.push(tab.url);
     if (this.closed.length > 25) this.closed.shift();
-    if (tab.wcId !== null) {
-      this.shields.forget(tab.wcId);
-      this.wcToTab.delete(tab.wcId);
-    }
-    this.media.remove(id);
-    const view = tab.view;
-    tab.view = null;
-    tab.wcId = null;
-    if (view) {
-      if (!this.win.isDestroyed()) this.win.contentView.removeChildView(view);
-      if (!view.webContents.isDestroyed()) view.webContents.close();
-      if (this.profile.settings.memorySaver) this.trimSessionCache();
-    }
+    this.detachView(tab);
+    if (!tab.sleeping && this.profile.settings.memorySaver) this.trimSessionCache();
     if (!this.tabs.size) this.win.close();
     else if (id === this.active) this.select([...this.tabs.keys()][Math.min(index, this.tabs.size - 1)]);
     this.changed();
@@ -413,17 +425,8 @@ export class TabManager {
 
   dispose() {
     this.memory.stop();
-    for (const [id, tab] of this.tabs) {
-      this.tabs.delete(id);
-      if (tab.wcId !== null) {
-        this.shields.forget(tab.wcId);
-        this.wcToTab.delete(tab.wcId);
-      }
-      const view = tab.view;
-      tab.view = null;
-      tab.wcId = null;
-      if (view && !view.webContents.isDestroyed()) view.webContents.close();
-    }
+    for (const tab of this.tabs.values()) this.detachView(tab);
+    this.tabs.clear();
     this.media.stop();
   }
 }

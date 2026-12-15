@@ -55,6 +55,20 @@
                 android:textSize="12sp" />
         </LinearLayout>
 
+        <TextView
+            android:id="@+id/tvSleepingBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_marginEnd="4dp"
+            android:background="@drawable/bg_shields_pill"
+            android:paddingHorizontal="6dp"
+            android:paddingVertical="2dp"
+            android:text="@string/tab_sleeping_badge"
+            android:textColor="@color/nyx_text_secondary"
+            android:textSize="10sp"
+            android:visibility="gone" />
+
         <ImageButton
             android:id="@+id/btnCloseTab"
             android:layout_width="36dp"

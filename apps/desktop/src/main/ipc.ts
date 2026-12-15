@@ -22,7 +22,7 @@ export function installIPC(windows: Set<Browser>) {
     const url = t.current.url;
     const validId = Number.isSafeInteger(arg) && arg > 0;
     switch (action) {
-      case 'ready': t.focusAddress(); break;
+      case 'ready': t.focusAddress(); browser.refreshMemory(); break;
       case 'new': t.create(); break;
       case 'private': browser.openPrivate(); break;
       case 'switch': if (validId) t.select(arg); break;
@@ -74,7 +74,8 @@ export function installIPC(windows: Set<Browser>) {
         if (arg) t.sweepIdleTabs();
         break;
       case 'sleepIdle':
-        t.sleepIdleTabsNow();
+        event.reply('nyx:purged', t.sleepIdleTabsNow());
+        browser.refreshMemory();
         break;
       case 'engine':
         if (arg !== 'Google' && arg !== 'DuckDuckGo') return;
@@ -92,6 +93,6 @@ export function installIPC(windows: Set<Browser>) {
       case 'reveal': if (validId) browser.downloads.reveal(arg); break;
       default: return;
     }
-    browser.refresh();
+    browser.refreshNow();
   });
 }

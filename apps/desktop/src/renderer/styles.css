@@ -21,7 +21,14 @@ svg,img { width:17px; height:17px; flex:none }
 .tab button svg { width:14px }
 .tab span,strong,small,.item,h3 { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; min-width:0 }
 .tab span,.item { flex:1 }
-#private { margin-left:auto; padding:0 10px; font-size:12px }
+#memory { margin-left:auto; gap:8px; padding:0 8px; font-size:12px; font-variant-numeric:tabular-nums }
+#sleeping { display:flex; align-items:center; gap:3px; color:#acb5ff }
+#sleeping svg { width:14px; height:14px }
+.pressure { padding:3px 8px; border-radius:10px; font-size:11px; font-weight:600; color:#8ce1bf; background:#54d9ad18 }
+.pressure:empty { display:none }
+.pressure[data-tier="moderate"] { color:#ffd88c; background:#ffbe521c }
+.pressure[data-tier="critical"] { color:#ffacb7; background:#ff667723 }
+#private { padding:0 10px; font-size:12px }
 nav { height:44px; padding:5px 10px; gap:3px }
 #address { flex:1; min-width:0; background:var(--bg); height:33px; border-radius:18px; padding:0 4px 0 12px; margin:0 6px }
 #address:focus-within { box-shadow:0 0 0 1px var(--accent) }
@@ -57,7 +64,11 @@ h3 { font-size:15px; margin:18px 0 8px }
 label { border-top:1px solid var(--line); padding:14px 0 }
 input[type=checkbox] { accent-color:var(--accent); width:17px; height:17px }
 .metric { color:#acb5ff; font-size:26px; font-weight:600; margin:18px 0 }
-.memory-row { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 0 14px }
+.memory-card { background:var(--bg); margin:8px 0 16px; padding:14px; border-radius:12px }
+.memory-row { display:flex; align-items:center; justify-content:space-between; gap:8px }
+#nyx-ram { margin-right:auto; font-size:16px; font-variant-numeric:tabular-nums }
+.memory-card label { margin-top:12px; padding:10px 0 }
+#purge-result:not(:empty) { margin-top:10px; font-size:12px; color:#acb5ff }
 .action-btn { background:#7c8cff22; color:#aab4ff; padding:0 10px; font-size:12px; height:28px }
 .action-btn:hover { background:#7c8cff38 }
 p { color:var(--dim); line-height:1.6 }

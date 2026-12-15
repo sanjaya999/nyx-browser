@@ -1,6 +1,6 @@
 // Classic script: no imports or CommonJS globals in the shell.
 (() => {
-  const { send, subscribe, focusAddress } = window.nyxChrome;
+  const { send, subscribe, focusAddress, onMemory, onPurged } = window.nyxChrome;
   const $ = <T extends HTMLElement = HTMLElement>(selector: string) => document.querySelector<T>(selector)!;
   const btn = (id: string) => $<HTMLButtonElement>('#' + id);
   const field = (id: string) => $<HTMLInputElement>('#' + id);
@@ -56,6 +56,11 @@
   document.querySelectorAll<HTMLElement>('[data-icon]').forEach(el => el.prepend(icon(el.dataset.icon!)));
   let state: BrowserState;
   let active: TabInfo;
+  let memory: MemoryReport | undefined;
+  let purgeResult = '';
+  const tierLabels = { normal: 'Normal', moderate: 'Saving', critical: 'Critical' };
+  const sleepingCount = node('span');
+  $('#sleeping').append(sleepingCount);
   let lastTabs = '';
   let lastPanel = '';
   const panels: Panel[] = ['shields', 'bookmarks', 'history', 'downloads'];
@@ -63,6 +68,7 @@
   for (const id of ['new','private','reopen','back','forward','reload','bookmark'] as const)
     btn(id).onclick = () => send(id);
   for (const id of ['previous','toggle','next'] as const) btn(id).onclick = () => send('media', id);
+  btn('memory').onclick = () => send('panel', 'shields');
   btn('retry').onclick = () => send('reload');
   btn('jump').onclick = () => send('switch', state.player!.id);
   btn('mute').onclick = () => send('mute', state.player!.id);
@@ -82,11 +88,47 @@
   };
   focusAddress(() => { url.focus(); url.select(); });
 
+  function tabTitle(tab: TabInfo) {
+    const mb = memory?.tabMB[tab.id];
+    const usage = tab.sleeping ? 'Sleeping · Click to wake'
+      : mb === undefined ? 'Measuring RAM…' : Math.round(mb) + ' MB · Renderer process';
+    return usage + '\n' + tab.url;
+  }
+
+  function updateMemory() {
+    const total = memory?.totalMB == null ? '— MB' : Math.round(memory.totalMB) + ' MB';
+    const tier = memory ? tierLabels[memory.tier] : '';
+    const sleeping = state.sleepingCount + (state.sleepingCount === 1 ? ' sleeping tab' : ' sleeping tabs');
+    $('#ram').textContent = total;
+    sleepingCount.textContent = String(state.sleepingCount);
+    btn('memory').title = 'Nyx RAM · ' + total + ' · ' + sleeping;
+    for (const badge of document.querySelectorAll<HTMLElement>('.pressure')) {
+      badge.textContent = tier;
+      badge.dataset.tier = memory?.tier ?? '';
+    }
+    if (state.panel === 'shields') {
+      $('#nyx-ram').textContent = total;
+      $('#sleep-count').textContent = sleeping;
+    }
+  }
+
+  onMemory(report => {
+    memory = report;
+    if (!state) return;
+    updateMemory();
+    const tabs = $('#tabs').children;
+    state.tabs.forEach((tab, index) => { (tabs[index] as HTMLElement).title = tabTitle(tab); });
+  });
+  onPurged(slept => {
+    purgeResult = slept === 1 ? '1 tab put to sleep.' : slept + ' tabs put to sleep.';
+    if (state?.panel === 'shields') $('#purge-result').textContent = purgeResult;
+  });
+
   function tabElement(tab: TabInfo) {
     const el = node('div', '', 'tab' + (tab.id === state.active ? ' active' : '') + (tab.sleeping ? ' sleeping' : ''));
     el.onclick = () => send('switch', tab.id);
     el.onauxclick = e => { if (e.button === 1) send('close', tab.id); };
-    el.title = (tab.sleeping ? 'Sleeping tab (click to wake) · ' : '') + tab.url;
+    el.title = tabTitle(tab);
     if (tab.sleeping) {
       const badge = icon('moon');
       badge.classList.add('sleep-badge');
@@ -99,7 +141,7 @@
       el.append(img);
     } else el.append(icon('moon'));
     el.append(node('span', tab.error || tab.title));
-    if (tab.audible || tab.muted || state.player?.id === tab.id)
+    if (!tab.sleeping && (tab.audible || tab.muted || state.player?.id === tab.id))
       el.append(button(tab.muted ? 'Unmute' : 'Mute', () => send('mute', tab.id), tab.muted ? 'muted' : 'sound'));
     el.append(button('Close tab', () => send('close', tab.id), 'close'));
     return el;
@@ -119,13 +161,32 @@
     const panel = state.panel;
     $('aside').hidden = !panel;
     if (!panel) return;
-    $('h2').textContent = panel[0].toUpperCase() + panel.slice(1);
+    $('h2').textContent = panel === 'shields' ? 'Shields & memory' : panel[0].toUpperCase() + panel.slice(1);
     const items = $('#items');
     items.replaceChildren();
     filter.hidden = panel === 'shields';
     if (panel === 'shields') {
+      const card = node('div', '', 'memory-card');
+      const row = node('div', '', 'memory-row');
+      const total = node('strong');
+      total.id = 'nyx-ram';
+      total.title = 'Total working set across all Nyx processes and windows';
+      row.append(node('span', 'Nyx RAM'), total, node('span', '', 'pressure'));
+      const actions = node('div', '', 'memory-row');
+      const sleeping = node('small');
+      sleeping.id = 'sleep-count';
+      const purge = button('Turbo RAM Purge', () => send('sleepIdle'));
+      purge.className = 'action-btn';
+      purge.title = 'Put eligible background tabs to sleep and clear the code cache';
+      const result = node('div', purgeResult);
+      result.id = 'purge-result';
+      result.setAttribute('role', 'status');
+      actions.append(sleeping, purge);
+      card.append(row, checkbox('Memory Saver', state.memorySaver, v => send('memorySaver', v)),
+        actions, result);
+      items.append(card);
       if (/^https?:/.test(active.url)) {
-        items.append(node('h3', new URL(active.url).hostname), node('div', active.blocked + ' blocked in this tab', 'metric'));
+        items.append(node('h3', new URL(active.url).hostname), node('div', '', 'metric'));
         const group = node('div', '', 'segments');
         for (const mode of ['strict','standard','off'] as const) {
           const b = button(mode[0].toUpperCase() + mode.slice(1), () => send('mode', mode));
@@ -136,15 +197,7 @@
           checkbox('Allowlist this site', state.mode === 'off', checked => send('mode', checked ? 'off' : 'strict')));
       } else items.append(node('p', 'Open a website to change its Shields settings.'));
       items.append(checkbox('Keep background audio alive', state.keepAlive, v => send('keepAlive', v)),
-        checkbox('Close to tray while playing', state.tray, v => send('tray', v)),
-        checkbox('Memory Saver (sleep idle tabs)', state.memorySaver, v => send('memorySaver', v)));
-      const memoryRow = node('div', '', 'memory-row');
-      const sleepingLabel = state.sleepingCount === 1 ? '1 sleeping tab' : state.sleepingCount + ' sleeping tabs';
-      memoryRow.append(node('small', sleepingLabel));
-      const sleepBtn = button('Sleep idle tabs now', () => send('sleepIdle'));
-      sleepBtn.className = 'action-btn';
-      memoryRow.append(sleepBtn);
-      items.append(memoryRow);
+        checkbox('Close to tray while playing', state.tray, v => send('tray', v)));
       const engines = node('select');
       for (const engine of ['DuckDuckGo','Google']) engines.append(new Option(engine, engine));
       engines.value = state.engine;
@@ -184,8 +237,12 @@
   filter.oninput = drawPanel;
   subscribe(next => {
     const switched = state?.active !== next.active;
+    const sleepChanged = state?.sleepingCount !== next.sleepingCount;
     const finding = !state?.find && next.find;
-    if (state?.panel !== next.panel) filter.value = '';
+    if (state?.panel !== next.panel) {
+      filter.value = '';
+      purgeResult = '';
+    }
     state = next;
     active = state.tabs.find(t => t.id === state.active)!;
     const tabsKey = JSON.stringify([state.active, state.player?.id,
@@ -221,12 +278,16 @@
     $('#matches').textContent = state.matches;
     if (finding) { query.value = ''; query.focus(); }
     const panelKey = JSON.stringify([state.panel, state.panel === 'shields'
-      ? [active.url, active.blocked, state.mode, state.keepAlive, state.tray, state.memorySaver, state.sleepingCount, state.engine]
+      ? [active.url, state.mode, state.keepAlive, state.tray, state.memorySaver, state.engine]
       : state.panel && state[state.panel]]);
-    if (panelKey !== lastPanel) {
+    const panelChanged = panelKey !== lastPanel;
+    if (panelChanged) {
       lastPanel = panelKey;
       drawPanel();
     }
+    if (state.panel === 'shields' && /^https?:/.test(active.url))
+      $('.metric').textContent = active.blocked + ' blocked in this tab';
+    if (panelChanged || sleepChanged) updateMemory();
   });
   send('ready');
 })();

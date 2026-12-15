@@ -9,6 +9,11 @@ interface TabInfo extends Entry {
 }
 interface MediaState { playing: boolean; title: string; artist: string }
 interface DownloadInfo { id: number; name: string; received: number; total: number; status: string }
+interface MemoryReport {
+  tier: 'normal' | 'moderate' | 'critical';
+  totalMB: number | null;
+  tabMB: Partial<Record<number, number>>;
+}
 interface BrowserState {
   tabs: TabInfo[]; active: number; private: boolean; panel: Panel | null;
   find: boolean; matches: string; mode: Mode; keepAlive: boolean; tray: boolean;
@@ -27,6 +32,8 @@ interface Window {
   nyxChrome: {
     send<K extends keyof Actions>(action: K, ...args: Actions[K]): void;
     subscribe(cb: (state: BrowserState) => void): void;
+    onMemory(cb: (report: MemoryReport) => void): void;
+    onPurged(cb: (slept: number) => void): void;
     focusAddress(cb: () => void): void;
   };
 }

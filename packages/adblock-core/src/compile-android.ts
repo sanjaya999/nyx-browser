@@ -44,14 +44,22 @@ export interface AndroidCompileStats {
   droppedByGuard: number;
   badfiltered: number;
   unsupported: number;
+  /** blockedDomains entries dropped because a parent entry already blocks them. */
   redundantSubdomains: number;
+  /** exceptionDomains entries dropped because a parent exception already allows them. */
+  redundantExceptionDomains: number;
+  /** Block urlRules dropped because their `||host/` anchor is already domain-blocked. */
+  redundantUrlRules: number;
+  /** cosmeticByDomain selectors dropped as no-ops (hidden by a parent key, or unhide of a selector nothing hides). */
+  redundantCosmetics: number;
+  /** Entries cut by `limits` (after the redundancy passes above). */
   truncated: { blockedDomains: number; urlRules: number; cosmeticGlobal: number; cosmeticDomains: number; scriptletDomains: number };
   bytes: number;
 }
 
 export interface CompileAndroidResult {
   ruleset: AndroidRulesetV1;
-  /** Compact JSON (what ships as ruleset.v1.json). */
+  /** Compact JSON (`JSON.stringify` without whitespace), shipped as ruleset.v1.json. */
   json: string;
   stats: AndroidCompileStats;
 }
@@ -151,40 +159,139 @@ const IGNORED_OPTIONS = new Set(['important', 'match-case', '_', 'all', 'empty',
 /* -------------------------------------------------------------------------- */
 
 /**
- * Longest `[a-z0-9]{3,}` run of the pattern that is bounded on both sides by
- * something that is guaranteed to be a non-`[a-z0-9]` char in the URL (a
- * literal separator, `^`, or an anchor), so the run appears as a whole token
- * of any matching URL. Returns `""` when no such run exists.
+ * Tokens found in nearly every URL. They make crowded buckets, so a rule uses
+ * one only when it has no other candidate. That is still better than the
+ * wildcard bucket, which is scanned for every request.
  */
-export function computeToken(pattern: string): string {
-  let p = pattern;
+export const GENERIC_TOKENS: ReadonlySet<string> = new Set([
+  'http',
+  'https',
+  'www',
+  'com',
+  'net',
+  'org',
+  'php',
+  'html',
+  'htm',
+  'js',
+  'css',
+  'cdn',
+  'api',
+  'static',
+  'assets',
+  'images',
+  'img',
+  'min',
+  'json',
+  'xml',
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'svg',
+  'webp',
+  'ico',
+  'woff',
+  'woff2',
+  'ttf',
+  'mp4',
+  'aspx',
+  'jsp',
+]);
+
+export interface TokenCandidate {
+  token: string;
+  /**
+   * The run is also a whole token for tokenizers that count `_` as a token
+   * character (the Kotlin engine splits URLs on `[a-z0-9_]`), so it is not
+   * glued to a literal `_` in the pattern.
+   */
+  strict: boolean;
+}
+
+function isTokenChar(c: number): boolean {
+  return (c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39);
+}
+
+const STAR = 0x2a;
+const UNDERSCORE = 0x5f;
+
+/**
+ * Every distinct `[a-z0-9]{3,}` run of `pattern`, in order of first
+ * appearance, that is bounded on both sides by something guaranteed to be a
+ * non-`[a-z0-9]` character in the URL (a literal separator, `^`, or an
+ * anchor). Each run therefore appears as a whole token of any matching URL.
+ */
+export function tokenCandidates(pattern: string): TokenCandidate[] {
+  let start = 0;
   let leftAnchored = false;
-  let rightAnchored = false;
-  if (p.startsWith('||')) {
-    p = p.slice(2);
+  if (pattern.startsWith('||')) {
+    start = 2;
     leftAnchored = true;
-  } else if (p.startsWith('|')) {
-    p = p.slice(1);
+  } else if (pattern.startsWith('|')) {
+    start = 1;
     leftAnchored = true;
   }
-  if (p.endsWith('|')) {
-    p = p.slice(0, -1);
+  let end = pattern.length;
+  let rightAnchored = false;
+  if (end > start && pattern.charCodeAt(end - 1) === 0x7c) {
+    end--;
     rightAnchored = true;
   }
-  let best = '';
-  const re = /[a-z0-9]+/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(p)) !== null) {
-    const run = m[0];
-    if (run.length < 3 || run.length <= best.length) continue;
-    const start = m.index;
-    const end = start + run.length;
-    const before = start === 0 ? (leftAnchored ? '|' : null) : p[start - 1]!;
-    const after = end === p.length ? (rightAnchored ? '|' : null) : p[end]!;
-    if (before === null || after === null || before === '*' || after === '*') continue;
-    best = run;
+  const out: TokenCandidate[] = [];
+  let i = start;
+  while (i < end) {
+    if (!isTokenChar(pattern.charCodeAt(i))) {
+      i++;
+      continue;
+    }
+    const s = i;
+    while (i < end && isTokenChar(pattern.charCodeAt(i))) i++;
+    if (i - s < 3) continue;
+    // -1 = anchor (always a boundary). An unanchored pattern edge counts as `*`: the URL may continue the run.
+    const before = s === start ? (leftAnchored ? -1 : STAR) : pattern.charCodeAt(s - 1);
+    const after = i === end ? (rightAnchored ? -1 : STAR) : pattern.charCodeAt(i);
+    if (before === STAR || after === STAR) continue;
+    const token = pattern.slice(s, i);
+    const strict = before !== UNDERSCORE && after !== UNDERSCORE;
+    const seen = out.find((c) => c.token === token);
+    if (!seen) out.push({ token, strict });
+    else if (strict) seen.strict = true;
   }
-  return best;
+  return out;
+}
+
+/** True when candidate `a` makes a better bucket than `b`. Ties keep `b` (the earlier run). */
+function betterToken(a: TokenCandidate, b: TokenCandidate, docFreq: ReadonlyMap<string, number> | undefined): boolean {
+  if (a.strict !== b.strict) return a.strict;
+  const aGeneric = GENERIC_TOKENS.has(a.token);
+  if (aGeneric !== GENERIC_TOKENS.has(b.token)) return !aGeneric;
+  if (docFreq) {
+    const fa = docFreq.get(a.token) ?? 0;
+    const fb = docFreq.get(b.token) ?? 0;
+    if (fa !== fb) return fa < fb;
+  }
+  return a.token.length > b.token.length;
+}
+
+function pickToken(candidates: readonly TokenCandidate[], docFreq?: ReadonlyMap<string, number>): string {
+  let best: TokenCandidate | undefined;
+  for (const c of candidates) if (!best || betterToken(c, best, docFreq)) best = c;
+  return best ? best.token : '';
+}
+
+/**
+ * Bucket token of a pattern (see `AndroidUrlRule.token`), or `""` when the
+ * pattern has no safe run. Candidates are ranked by:
+ *  1. not glued to `_`, so `[a-z0-9_]` tokenizers still find the rule;
+ *  2. not in GENERIC_TOKENS;
+ *  3. rarest: fewest rules containing it, per `docFreq` (when given);
+ *  4. longest; then earliest.
+ * The compiler passes `docFreq` for the whole ruleset, so a rule lands in its
+ * least crowded bucket (as Brave's adblock-rust does).
+ */
+export function computeToken(pattern: string, docFreq?: ReadonlyMap<string, number>): string {
+  return pickToken(tokenCandidates(pattern), docFreq);
 }
 
 /* -------------------------------------------------------------------------- */
@@ -224,10 +331,51 @@ const UNSUPPORTED_SELECTOR_PARTS = [
   ':remove-attr(',
   ':remove-class(',
   ':shadow(',
+  ':matches(', // pre-standard name of :is(), never shipped by Chromium
   '[-ext-',
   '{',
   '}',
 ];
+
+/**
+ * Quotes, `(…)` and `[…]` are balanced (backslash escapes and quoted text
+ * respected), there is no dangling `\`, and no top-level list item is empty.
+ * Shells often join every selector into one CSS rule, where a single
+ * malformed selector makes the browser drop the whole rule.
+ */
+function hasValidStructure(sel: string): boolean {
+  const closers: number[] = [];
+  let quote = 0;
+  let itemHasContent = false;
+  for (let i = 0; i < sel.length; i++) {
+    const c = sel.charCodeAt(i);
+    if (c === 0x5c) {
+      if (i + 1 >= sel.length) return false;
+      i++;
+      itemHasContent = true;
+      continue;
+    }
+    if (quote !== 0) {
+      if (c === quote) quote = 0;
+      continue;
+    }
+    if (c === 0x22 || c === 0x27) {
+      quote = c;
+    } else if (c === 0x28) {
+      closers.push(0x29);
+    } else if (c === 0x5b) {
+      closers.push(0x5d);
+    } else if (c === 0x29 || c === 0x5d) {
+      if (closers.pop() !== c) return false;
+    } else if (c === 0x2c && closers.length === 0) {
+      if (!itemHasContent) return false;
+      itemHasContent = false;
+      continue;
+    }
+    if (c > 0x20) itemHasContent = true;
+  }
+  return quote === 0 && closers.length === 0 && itemHasContent;
+}
 
 /** True for selectors Chromium can evaluate natively (`:has()` included). */
 export function isSupportedSelector(sel: string, maxLength = DEFAULT_ANDROID_LIMITS.maxSelectorLength): boolean {
@@ -236,7 +384,7 @@ export function isSupportedSelector(sel: string, maxLength = DEFAULT_ANDROID_LIM
   const lower = sel.toLowerCase();
   for (const part of UNSUPPORTED_SELECTOR_PARTS) if (lower.includes(part)) return false;
   if (/<\/?style|<\/?script/i.test(sel)) return false;
-  return true;
+  return hasValidStructure(sel);
 }
 
 function parseDomainList(raw: string, sep: string): { pos: string[]; neg: string[] } | null {
@@ -485,26 +633,172 @@ function badfilterKey(line: string): string | null {
   return rest.length ? `${line.slice(0, idx)}$${rest.join(',')}` : line.slice(0, idx);
 }
 
-function stripRedundantSubdomains(domains: Set<string>): { kept: string[]; removed: number } {
-  const kept: string[] = [];
-  let removed = 0;
-  for (const d of domains) {
-    let redundant = false;
+/**
+ * Drops entries of `ordered` that a proper parent in the same list already
+ * covers, for matchers that look up a host and every parent domain. An entry
+ * is kept when an `opposing` entry (an exception, when pruning blocks; a
+ * block, when pruning exceptions) sits at the entry itself or between it and
+ * that parent (e.g. `||ad.com^` + `@@||good.ad.com^` keeps `||bad.good.ad.com^`).
+ * So the result is exact both for matchers where any matching exception wins
+ * (the TS reference and the Kotlin engine) and for nearest-label-wins
+ * matchers.
+ *
+ * `ordered` is in priority order (earlier = kept first under a size cap). A
+ * kept parent inherits the best priority of the entries it covers, so a later
+ * cap never drops coverage that a higher-priority entry provided. `kept` comes
+ * back in that order.
+ */
+export function pruneRedundantSubdomains(ordered: readonly string[], opposing: ReadonlySet<string>): { kept: string[]; removed: number } {
+  const rank = new Map<string, number>();
+  for (const d of ordered) if (!rank.has(d)) rank.set(d, rank.size);
+  const cover = new Map<string, string>(); // redundant entry -> nearest parent entry
+  for (const d of rank.keys()) {
+    if (opposing.has(d)) continue;
     let h = d;
-    for (;;) {
-      const dot = h.indexOf('.');
-      if (dot === -1) break;
+    for (let dot = h.indexOf('.'); dot !== -1; dot = h.indexOf('.')) {
       h = h.slice(dot + 1);
-      if (!h.includes('.')) break;
-      if (domains.has(h)) {
-        redundant = true;
+      if (opposing.has(h)) break;
+      if (rank.has(h)) {
+        cover.set(d, h);
         break;
       }
     }
-    if (redundant) removed++;
-    else kept.push(d);
   }
-  return { kept, removed };
+  // Each redundant entry resolves to a kept parent: none of the levels in between holds an opposing entry.
+  const best = new Map<string, number>();
+  for (const [d, r] of rank) {
+    let root = d;
+    for (let next = cover.get(root); next !== undefined; next = cover.get(root)) root = next;
+    if (!best.has(root)) best.set(root, r); // ranks ascend, so the first one is the best
+  }
+  const kept = [...best.keys()].sort((a, b) => best.get(a)! - best.get(b)!);
+  return { kept, removed: rank.size - kept.length };
+}
+
+/** `||host/...`: every (canonical) URL it matches has `host` or a subdomain of it as hostname. */
+function slashAnchoredHost(pattern: string): string | null {
+  if (!pattern.startsWith('||')) return null;
+  const slash = pattern.indexOf('/', 2);
+  if (slash === -1) return null;
+  const host = pattern.slice(2, slash);
+  return isValidHostname(host) ? host : null;
+}
+
+/** `domains` plus every parent of each of them. */
+function withParents(domains: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  for (const d of domains) {
+    let h = d;
+    for (;;) {
+      if (out.has(h)) break;
+      out.add(h);
+      const dot = h.indexOf('.');
+      if (dot === -1) break;
+      h = h.slice(dot + 1);
+    }
+  }
+  return out;
+}
+
+/**
+ * True when a block rule anchored at `host` (`||host/...`) can never decide a
+ * request: `host` or a parent of it is a blocked domain, and no exception
+ * domain is at, below, or between them. Every matcher checks blockedDomains
+ * before or instead of URL block rules, so such a request is already blocked.
+ */
+function isShadowedByDomainBlock(
+  host: string,
+  blocked: ReadonlySet<string>,
+  exceptions: ReadonlySet<string>,
+  exceptionsAndParents: ReadonlySet<string>,
+): boolean {
+  if (exceptionsAndParents.has(host)) return false; // an exception at or below the anchor
+  let h = host;
+  for (;;) {
+    if (exceptions.has(h)) return false;
+    if (blocked.has(h)) return true;
+    const dot = h.indexOf('.');
+    if (dot === -1) return false;
+    h = h.slice(dot + 1);
+  }
+}
+
+interface CosmeticEntry {
+  hide: string[];
+  unhide: string[];
+}
+
+function cosmeticKeyDepth(key: string): number {
+  let n = 0;
+  for (let i = key.indexOf('.'); i !== -1; i = key.indexOf('.', i + 1)) n++;
+  return n;
+}
+
+/**
+ * Keys that apply to every host `key` applies to: hostname parents for a
+ * hostname (`a.b.com` -> `b.com`, `com`), entity parents for an entity
+ * (`a.b.*` -> `b.*`). Hostnames and entities are never mixed, because the
+ * Kotlin engine ignores entity keys.
+ */
+function parentCosmeticKeys(key: string): string[] {
+  const entity = key.endsWith('.*');
+  let base = entity ? key.slice(0, -2) : key;
+  const out: string[] = [];
+  for (let dot = base.indexOf('.'); dot !== -1; dot = base.indexOf('.')) {
+    base = base.slice(dot + 1);
+    out.push(entity ? `${base}.*` : base);
+  }
+  return out;
+}
+
+/**
+ * `cosmeticByDomain` for `keys`, with no-op entries removed. A host's
+ * selectors are global + the hide lists of all its keys, minus the unhide
+ * lists of all its keys. So it is exact to:
+ *  - drop a hide selector that an emitted parent key already hides;
+ *  - drop an unhide selector that nothing (global or any key) hides;
+ *  - omit keys left empty.
+ * Global selectors are deliberately not removed from keys, so callers that
+ * pass `includeGlobal: false` keep every site-specific selector.
+ */
+function buildCosmeticByDomain(
+  keys: readonly string[],
+  entries: ReadonlyMap<string, CosmeticEntry>,
+  globalHide: readonly string[],
+  maxSelectorsPerDomain: number,
+): { byDomain: AndroidRulesetV1['cosmeticByDomain']; redundant: number } {
+  const emitted = new Set(keys);
+  const parentsFirst = keys.map((k, i) => ({ k, i, depth: cosmeticKeyDepth(k) })).sort((a, b) => a.depth - b.depth || a.i - b.i);
+  const hides = new Map<string, Set<string>>();
+  let redundant = 0;
+  for (const { k } of parentsFirst) {
+    const parentHides: Set<string>[] = [];
+    for (const p of parentCosmeticKeys(k)) {
+      const set = emitted.has(p) ? hides.get(p) : undefined;
+      if (set && set.size > 0) parentHides.push(set);
+    }
+    const kept = new Set<string>();
+    for (const s of entries.get(k)!.hide) {
+      if (parentHides.some((set) => set.has(s))) redundant++;
+      else if (kept.size < maxSelectorsPerDomain) kept.add(s);
+    }
+    hides.set(k, kept);
+  }
+  const hiddenSomewhere = new Set(globalHide);
+  for (const set of hides.values()) for (const s of set) hiddenSomewhere.add(s);
+
+  const byDomain: AndroidRulesetV1['cosmeticByDomain'] = {};
+  for (const k of keys.slice().sort(cmp)) {
+    const hide = [...hides.get(k)!].sort(cmp);
+    const unhide: string[] = [];
+    for (const s of entries.get(k)!.unhide) {
+      if (hiddenSomewhere.has(s)) unhide.push(s);
+      else redundant++;
+    }
+    if (hide.length === 0 && unhide.length === 0) continue;
+    byDomain[k] = { hide, unhide: unhide.sort(cmp) };
+  }
+  return { byDomain, redundant };
 }
 
 /** Locale-independent string comparison (deterministic across machines). */
@@ -654,20 +948,23 @@ export function compileAndroid(text: string, options: CompileAndroidOptions): Co
     addBlocked(host);
   }
 
-  // Domain-level deduplication.
-  const dedup = stripRedundantSubdomains(new Set(c.blocked));
-  const keptSet = new Set(dedup.kept);
-  const blockedOrdered = c.blocked.filter((d) => keptSet.has(d));
+  // Domain-level redundancy: a host is matched together with all of its parents.
+  const blockedPrune = pruneRedundantSubdomains(c.blocked, c.exceptions);
+  const exceptionPrune = pruneRedundantSubdomains([...c.exceptions], seenBlocked);
+  const blockedOrdered = blockedPrune.kept;
+  const exceptionDomains = exceptionPrune.kept.sort(cmp);
+  const exceptionsAndParents = withParents(c.exceptions);
   const globalFiltered = c.cosmeticGlobal.filter((s) => !c.globalUnhide.has(s));
 
-  // Normalize per-domain cosmetic entries (dedupe, unhide wins, cap per domain).
+  // Per-domain cosmetic entries: dedupe, unhide wins. Parent/no-op pruning and caps happen in build().
+  const cosmeticEntries = new Map<string, CosmeticEntry>();
   const cosmeticKeys: string[] = [];
   for (const [d, e] of c.byDomain) {
     const unhide = [...new Set(e.unhide)];
     const unhideSet = new Set(unhide);
-    const hide = [...new Set(e.hide)].filter((s) => !unhideSet.has(s)).slice(0, limits.maxSelectorsPerDomain);
+    const hide = [...new Set(e.hide)].filter((s) => !unhideSet.has(s));
     if (hide.length === 0 && unhide.length === 0) continue;
-    c.byDomain.set(d, { hide: hide.sort(cmp), unhide: unhide.sort(cmp) });
+    cosmeticEntries.set(d, { hide, unhide });
     cosmeticKeys.push(d);
   }
   const scriptletKeys: string[] = [];
@@ -687,6 +984,8 @@ export function compileAndroid(text: string, options: CompileAndroidOptions): Co
   // Exception URL rules are small and important for unbreaking: keep them first.
   const exceptionRules = c.urlRules.filter((r) => r.isException);
   const blockRules = c.urlRules.filter((r) => !r.isException);
+  const anchoredHosts = new Map<AndroidUrlRule, string | null>(blockRules.map((r) => [r, slashAnchoredHost(r.pattern)]));
+  const candidates = new Map<AndroidUrlRule, TokenCandidate[]>(c.urlRules.map((r) => [r, tokenCandidates(r.pattern)]));
   const generatedAt = resolveGeneratedAt(options.generatedAt);
 
   let caps = {
@@ -697,27 +996,51 @@ export function compileAndroid(text: string, options: CompileAndroidOptions): Co
     scriptletDomains: limits.maxScriptletDomains,
   };
 
-  const build = (): AndroidRulesetV1 => {
-    const rules = [...exceptionRules, ...blockRules].slice(0, caps.urlRules);
-    rules.sort((a, b) => (a.isException === b.isException ? cmp(a.pattern, b.pattern) || cmp(ruleKey(a), ruleKey(b)) : a.isException ? -1 : 1));
-    return {
+  const build = () => {
+    const blockedDomains = blockedOrdered.slice(0, caps.blockedDomains);
+    const blockedSet = new Set(blockedDomains);
+    const liveBlockRules = blockRules.filter((r) => {
+      const host = anchoredHosts.get(r);
+      return !host || !isShadowedByDomainBlock(host, blockedSet, c.exceptions, exceptionsAndParents);
+    });
+    const liveRules = [...exceptionRules, ...liveBlockRules];
+    const kept = liveRules.slice(0, caps.urlRules);
+
+    // Bucket each rule under its rarest safe token across the emitted rules.
+    const docFreq = new Map<string, number>();
+    for (const r of kept) for (const cand of candidates.get(r)!) docFreq.set(cand.token, (docFreq.get(cand.token) ?? 0) + 1);
+    const urlRules = kept.map((r) => {
+      const token = pickToken(candidates.get(r)!, docFreq);
+      return token === r.token ? r : { ...r, token };
+    });
+    urlRules.sort((a, b) => (a.isException === b.isException ? cmp(a.pattern, b.pattern) || cmp(ruleKey(a), ruleKey(b)) : a.isException ? -1 : 1));
+
+    const cosmeticGlobal = globalFiltered.slice(0, caps.cosmeticGlobal);
+    const cosmetic = buildCosmeticByDomain(cosmeticKeys.slice(0, caps.cosmeticDomains), cosmeticEntries, cosmeticGlobal, limits.maxSelectorsPerDomain);
+    const ruleset: AndroidRulesetV1 = {
       version: 1,
       generatedAt,
       degraded: options.degraded ?? false,
-      blockedDomains: blockedOrdered.slice(0, caps.blockedDomains).sort(cmp),
-      exceptionDomains: [...c.exceptions].sort(cmp),
-      urlRules: rules,
+      blockedDomains: blockedDomains.sort(cmp),
+      exceptionDomains,
+      urlRules,
       trackingParams: options.trackingParams,
       httpsFirst: options.httpsFirst,
       mediaHosts: options.mediaHosts,
-      cosmeticGlobal: globalFiltered.slice(0, caps.cosmeticGlobal).sort(cmp),
-      cosmeticByDomain: sortedRecord(c.byDomain, cosmeticKeys.slice(0, caps.cosmeticDomains)),
+      cosmeticGlobal: cosmeticGlobal.sort(cmp),
+      cosmeticByDomain: cosmetic.byDomain,
       scriptletsByDomain: sortedRecord(c.scriptlets, scriptletKeys.slice(0, caps.scriptletDomains)),
+    };
+    return {
+      ruleset,
+      redundantUrlRules: blockRules.length - liveBlockRules.length,
+      truncatedUrlRules: liveRules.length - kept.length,
+      redundantCosmetics: cosmetic.redundant,
     };
   };
 
-  let ruleset = build();
-  let json = JSON.stringify(ruleset);
+  let built = build();
+  let json = JSON.stringify(built.ruleset);
   let bytes = Buffer.byteLength(json, 'utf8');
   for (let i = 0; i < 25 && bytes > limits.maxBytes; i++) {
     const shrink = (n: number, actual: number): number => Math.max(0, Math.floor(Math.min(n, actual) * 0.85));
@@ -728,22 +1051,26 @@ export function compileAndroid(text: string, options: CompileAndroidOptions): Co
       cosmeticDomains: shrink(caps.cosmeticDomains, cosmeticKeys.length),
       scriptletDomains: shrink(caps.scriptletDomains, scriptletKeys.length),
     };
-    ruleset = build();
-    json = JSON.stringify(ruleset);
+    built = build();
+    json = JSON.stringify(built.ruleset);
     bytes = Buffer.byteLength(json, 'utf8');
   }
 
+  const ruleset = built.ruleset;
   const stats: AndroidCompileStats = {
     inputLines: lines.length,
     droppedByGuard,
     badfiltered: badfilterCount,
     unsupported,
-    redundantSubdomains: dedup.removed,
+    redundantSubdomains: blockedPrune.removed,
+    redundantExceptionDomains: exceptionPrune.removed,
+    redundantUrlRules: built.redundantUrlRules,
+    redundantCosmetics: built.redundantCosmetics,
     truncated: {
       blockedDomains: Math.max(0, blockedOrdered.length - ruleset.blockedDomains.length),
-      urlRules: Math.max(0, c.urlRules.length - ruleset.urlRules.length),
+      urlRules: Math.max(0, built.truncatedUrlRules),
       cosmeticGlobal: Math.max(0, globalFiltered.length - ruleset.cosmeticGlobal.length),
-      cosmeticDomains: Math.max(0, cosmeticKeys.length - Object.keys(ruleset.cosmeticByDomain).length),
+      cosmeticDomains: Math.max(0, cosmeticKeys.length - Math.min(caps.cosmeticDomains, cosmeticKeys.length)),
       scriptletDomains: Math.max(0, scriptletKeys.length - Object.keys(ruleset.scriptletsByDomain).length),
     },
     bytes,

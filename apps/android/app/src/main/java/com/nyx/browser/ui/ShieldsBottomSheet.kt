@@ -1,6 +1,7 @@
 package com.nyx.browser.ui
 
 import android.os.Bundle
+import android.os.Debug
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -77,6 +78,44 @@ class ShieldsBottomSheet : BottomSheetDialogFragment() {
         binding.switchBackgroundAudio.setOnCheckedChangeListener { _, isChecked ->
             app.tabManager.setBackgroundAudioEnabled(isChecked)
         }
+
+        updateMemoryStats(app)
+        binding.btnFreeRamNow.setOnClickListener {
+            val freedTabs = app.tabManager.hibernateAllSilentTabs()
+            updateMemoryStats(app)
+            binding.btnFreeRamNow.text = if (freedTabs > 0) {
+                getString(R.string.memory_freed_tabs, freedTabs)
+            } else {
+                getString(R.string.memory_already_lean)
+            }
+            binding.btnFreeRamNow.postDelayed({
+                if (!isAdded) return@postDelayed
+                _binding?.let { b ->
+                    b.btnFreeRamNow.text = getString(R.string.memory_free_ram_now)
+                    updateMemoryStats(app)
+                }
+            }, 1500L)
+        }
+    }
+
+    private fun updateMemoryStats(app: NyxApplication) {
+        val memMb = readAppMemoryMb()
+        val sleepingCount = app.tabManager.getSleepingTabCount()
+        binding.tvMemoryStats.text = getString(R.string.memory_saver_stats, memMb, sleepingCount)
+    }
+
+    private fun readAppMemoryMb(): Long {
+        val pssKb = try {
+            Debug.getPss()
+        } catch (_: Throwable) {
+            0L
+        }
+        if (pssKb > 0L) {
+            return (pssKb / 1024L).coerceAtLeast(1L)
+        }
+        val runtime = Runtime.getRuntime()
+        val usedBytes = (runtime.totalMemory() - runtime.freeMemory()).coerceAtLeast(0L)
+        return (usedBytes / (1024L * 1024L)).coerceAtLeast(1L)
     }
 
     override fun onDestroyView() {

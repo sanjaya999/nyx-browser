@@ -1,7 +1,8 @@
-import { BrowserWindow, session, type WebContents } from 'electron';
+import { app, BrowserWindow, session, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { Downloads } from './downloads';
+import { attributeMemory, pressurePolicy, systemFreeMB } from './memory-manager';
 import { Storage } from './storage';
 import type { NyxBlockingContext } from './shields';
 import { TabManager } from './tab-manager';
@@ -18,7 +19,8 @@ export class Browser {
   readonly tabs: TabManager;
   readonly downloads: Downloads;
   readonly tray: PlaybackTray;
-  private queued = false;
+  private disposed = false;
+  private pending?: ReturnType<typeof setTimeout>;
 
   constructor(readonly incognito: boolean, profile: Storage, shields: NyxBlockingContext,
     readonly openPrivate: () => void) {
@@ -43,7 +45,16 @@ export class Browser {
     this.tray = new PlaybackTray(this.tabs);
     this.downloads = new Downloads(ses, this.refresh);
     this.shortcuts(win.webContents);
+    this.tabs.memory.start(() => {
+      const policy = pressurePolicy(systemFreeMB());
+      this.tabs.sweepIdleTabs(policy);
+      this.refreshMemory(policy.tier);
+    });
+    win.on('show', () => this.refreshMemory());
+    win.on('restore', () => this.refreshMemory());
     win.once('closed', () => {
+      this.disposed = true;
+      clearTimeout(this.pending);
       this.downloads.dispose();
       this.tabs.dispose();
       ses.protocol.unhandle('nyx');
@@ -70,30 +81,47 @@ export class Browser {
       const command = input.control && Object.hasOwn(commands, key) ? commands[key]
         : key === 'escape' ? () => { if (t.find) t.setFind(false); else t.panel = null; }
         : key === 'f5' ? () => t.wc.reload() : undefined;
-      if (command) { e.preventDefault(); command(); this.refresh(); }
+      if (command) { e.preventDefault(); command(); this.refreshNow(); }
     });
   };
 
+  refreshMemory(tier = pressurePolicy(systemFreeMB()).tier) {
+    const { win, tabs } = this;
+    if (win.isDestroyed() || !win.isVisible() || win.isMinimized() || win.webContents.isDestroyed()) return;
+    // Keep periodic metrics independent of expensive history, layout and tray updates.
+    let usage: ReturnType<typeof attributeMemory>;
+    try {
+      usage = attributeMemory(app.getAppMetrics(), tabs.rendererPids());
+    } catch {
+      usage = { totalMB: null, tabMB: {} };
+    }
+    const report: MemoryReport = { tier, ...usage };
+    win.webContents.send('nyx:memory', report);
+  }
+
+  // One trailing snapshot per burst, even during continuous request/download traffic.
   refresh = () => {
-    if (this.queued) return;
-    this.queued = true;
-    setImmediate(() => {
-      this.queued = false;
-      const { win, tabs: t } = this;
-      if (win.isDestroyed() || !t.current || win.webContents.isDestroyed()) return;
-      t.layout();
-      this.tray.update();
-      const p = t.profile;
-      const state: BrowserState = {
-        active: t.active, tabs: t.list(), private: this.incognito, panel: t.panel,
-        find: t.find, matches: t.matches, mode: p.mode(hostname(t.current.url)),
-        keepAlive: p.settings.keepAlive, tray: p.settings.closeToTrayWhilePlaying,
-        memorySaver: p.settings.memorySaver, sleepingCount: t.sleepingCount(), engine: p.settings.engine,
-        player: t.media.player, bookmarks: p.bookmarks,
-        history: t.panel === 'history' ? p.history : [],
-        downloads: t.panel === 'downloads' ? this.downloads.list() : [],
-      };
-      win.webContents.send('nyx:state', state);
-    });
+    if (this.disposed || this.pending || this.win.isDestroyed()) return;
+    this.pending = setTimeout(() => this.refreshNow(), 100);
   };
+
+  refreshNow() {
+    clearTimeout(this.pending);
+    this.pending = undefined;
+    const { win, tabs: t } = this;
+    if (win.isDestroyed() || !t.current || win.webContents.isDestroyed()) return;
+    t.layout();
+    this.tray.update();
+    const p = t.profile;
+    const state: BrowserState = {
+      active: t.active, tabs: t.list(), private: this.incognito, panel: t.panel,
+      find: t.find, matches: t.matches, mode: p.mode(hostname(t.current.url)),
+      keepAlive: p.settings.keepAlive, tray: p.settings.closeToTrayWhilePlaying,
+      memorySaver: p.settings.memorySaver, sleepingCount: t.sleepingCount(), engine: p.settings.engine,
+      player: t.media.player, bookmarks: p.bookmarks,
+      history: t.panel === 'history' ? p.history : [],
+      downloads: t.panel === 'downloads' ? this.downloads.list() : [],
+    };
+    win.webContents.send('nyx:state', state);
+  }
 }

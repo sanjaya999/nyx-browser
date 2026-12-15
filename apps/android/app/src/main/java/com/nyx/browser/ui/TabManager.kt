@@ -1,10 +1,11 @@
 package com.nyx.browser.ui
 
+import android.app.ActivityManager
 import android.content.Context
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.View
-import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import androidx.webkit.WebViewCompat
@@ -35,7 +36,8 @@ data class BrowserTab(
     @Volatile var blockedCount: Int = 0,
     @Volatile var mediaState: MediaState = MediaState(tabId = id),
     @Volatile var lastActiveAtMs: Long = System.currentTimeMillis(),
-    @Volatile var isHibernated: Boolean = false
+    @Volatile var isHibernated: Boolean = false,
+    @Volatile var savedState: Bundle? = null
 ) {
     val isAudible: Boolean
         get() = mediaState.playing
@@ -53,7 +55,8 @@ class TabManager(
     private val shieldsStore: ShieldsStore,
     private val urlCleaner: UrlCleaner,
     private val httpsFirstController: HttpsFirstController,
-    private val injectableScripts: InjectableScripts
+    private val injectableScripts: InjectableScripts,
+    val maxLiveWebViews: Int = resolveDeviceMaxLiveWebViews(appContext)
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val tabs = mutableListOf<BrowserTab>()
@@ -131,7 +134,21 @@ class TabManager(
         tab.isHibernated = false
         tab.lastActiveAtMs = System.currentTimeMillis()
         webView.updateRendererPriority(isActive = tab.id == activeTabId, isAudible = tab.isAudible)
-        webView.loadUrl(tab.url)
+
+        val stateToRestore = tab.savedState
+        tab.savedState = null
+        val restored = if (stateToRestore != null) {
+            try {
+                webView.restoreState(stateToRestore)
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+        if (restored == null) {
+            webView.loadUrl(tab.url)
+        }
         return webView
     }
 
@@ -140,6 +157,7 @@ class TabManager(
         if (index == -1) return
         val tab = tabs.removeAt(index)
         adBlockEngine.removeTabCounter(tabId)
+        tab.savedState = null
 
         destroyWebView(tab)
 
@@ -178,7 +196,7 @@ class TabManager(
             val toHibernate = MemoryTrimPolicy.selectForTrimMemory(
                 tabs = candidates,
                 level = level,
-                maxLiveWebViews = MAX_LIVE_WEBVIEWS
+                maxLiveWebViews = maxLiveWebViews
             )
             var changed = false
             for (id in toHibernate) {
@@ -200,6 +218,39 @@ class TabManager(
             if (changed) emitState()
         }
     }
+
+    /**
+     * Immediately hibernates ALL silent background tabs (never touching the active tab
+     * or any audible/playing tab) and trims RAM-only caches on remaining non-audible WebViews.
+     * Returns the number of tabs newly put to sleep when invoked on the main thread.
+     */
+    fun hibernateAllSilentTabs(): Int {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { hibernateAllSilentTabs() }
+            return 0
+        }
+        val toHibernate = MemoryTrimPolicy.selectAllSilentTabs(snapshotMemoryCandidates())
+        var hibernatedCount = 0
+        for (id in toHibernate) {
+            val tab = findTab(id) ?: continue
+            if (hibernateTab(tab)) {
+                hibernatedCount++
+            }
+        }
+        for (tab in tabs) {
+            if (tab.isAudible) continue
+            tab.webView?.clearCache(false)
+        }
+        updateAllRendererPriorities()
+        if (hibernatedCount > 0) {
+            emitState()
+        }
+        return hibernatedCount
+    }
+
+    fun getSleepingTabCount(): Int = tabs.count { it.isHibernated }
+
+    fun getLiveTabCount(): Int = tabs.count { !it.isHibernated && it.webView != null }
 
     fun getActiveTab(): BrowserTab? = activeTabId?.let { findTab(it) }
 
@@ -224,6 +275,7 @@ class TabManager(
         val cleaned = urlCleaner.clean(rawUrl)
         val upgraded = httpsFirstController.maybeUpgrade(cleaned)
         tab.url = upgraded
+        tab.savedState = null
         val webView = tab.webView ?: createConfiguredWebView(tab).also {
             tab.webView = it
             tab.isHibernated = false
@@ -342,6 +394,14 @@ class TabManager(
             tab.isHibernated = true
             return false
         }
+        val state = Bundle()
+        val savedList = try {
+            wv.saveState(state)
+        } catch (_: Throwable) {
+            null
+        }
+        tab.savedState = if (savedList != null && !state.isEmpty) state else null
+
         destroyWebView(tab)
         tab.isHibernated = true
         tab.isLoading = false
@@ -352,17 +412,13 @@ class TabManager(
     private fun destroyWebView(tab: BrowserTab) {
         val wv = tab.webView ?: return
         tab.webView = null
-        (wv.parent as? ViewGroup)?.removeView(wv)
-        wv.detachActivityContext()
-        wv.stopLoading()
-        wv.loadUrl("about:blank")
-        wv.destroy()
+        wv.teardown()
     }
 
     private fun enforceLiveWebViewLimit() {
         val toHibernate = MemoryTrimPolicy.selectForLiveLimit(
             tabs = snapshotMemoryCandidates(),
-            maxLiveWebViews = MAX_LIVE_WEBVIEWS
+            maxLiveWebViews = maxLiveWebViews
         )
         for (id in toHibernate) {
             val tab = findTab(id) ?: continue
@@ -457,6 +513,24 @@ class TabManager(
     companion object {
         const val DEFAULT_HOME_URL = "https://duckduckgo.com"
         const val MAX_LIVE_WEBVIEWS = MemoryTrimPolicy.MAX_LIVE_WEBVIEWS
+
+        fun resolveDeviceMaxLiveWebViews(context: Context): Int {
+            return try {
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                if (am == null) {
+                    MemoryTrimPolicy.MAX_LIVE_WEBVIEWS_STANDARD
+                } else {
+                    val memInfo = ActivityManager.MemoryInfo()
+                    am.getMemoryInfo(memInfo)
+                    MemoryTrimPolicy.maxLiveWebViewsForDevice(
+                        isLowRamDevice = am.isLowRamDevice,
+                        totalRamBytes = memInfo.totalMem
+                    )
+                }
+            } catch (_: Throwable) {
+                MemoryTrimPolicy.MAX_LIVE_WEBVIEWS_STANDARD
+            }
+        }
 
         fun resolveUserInput(input: String): String {
             val trimmed = input.trim()

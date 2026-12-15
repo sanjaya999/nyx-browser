@@ -42,6 +42,8 @@ class TabAdapter(
             binding.tvTabTitle.text = tab.title.ifBlank { tab.url }
             binding.tvTabUrl.text = tab.url
             binding.ivAudible.visibility = if (tab.isAudible) View.VISIBLE else View.GONE
+            binding.tvSleepingBadge.visibility =
+                if (tab.isHibernated && !isActive && !tab.isAudible) View.VISIBLE else View.GONE
 
             val strokeColor = if (isActive) {
                 ContextCompat.getColor(binding.root.context, R.color.nyx_accent)
@@ -49,7 +51,7 @@ class TabAdapter(
                 ContextCompat.getColor(binding.root.context, R.color.nyx_border)
             }
             binding.cardTab.strokeColor = strokeColor
-            binding.root.alpha = if (tab.isHibernated) 0.65f else 1.0f
+            binding.root.alpha = if (tab.isHibernated) 0.7f else 1.0f
 
             binding.root.setOnClickListener { onSelectTab(tab.id) }
             binding.btnCloseTab.setOnClickListener { onCloseTab(tab.id) }

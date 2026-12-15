@@ -1,6 +1,7 @@
 package com.nyx.browser
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import com.nyx.browser.adblock.AdBlockEngine
 import com.nyx.browser.adblock.AndroidRulesetV1
 import com.nyx.browser.adblock.HttpsFirstController
@@ -61,6 +62,13 @@ class NyxApplication : Application() {
         super.onTrimMemory(level)
         if (::tabManager.isInitialized) {
             tabManager.trimMemory(level)
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (::tabManager.isInitialized) {
+            tabManager.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
         }
     }
 

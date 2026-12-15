@@ -23,4 +23,10 @@
     <string name="media_next">Next</string>
     <string name="media_previous">Previous</string>
     <string name="media_stop">Stop</string>
+    <string name="memory_saver_title">Memory Saver</string>
+    <string name="memory_saver_stats">%1$d MB RAM · %2$d sleeping</string>
+    <string name="memory_free_ram_now">Free RAM Now</string>
+    <string name="memory_freed_tabs">Slept %1$d tabs</string>
+    <string name="memory_already_lean">Already lean</string>
+    <string name="tab_sleeping_badge">☾ Sleeping</string>
 </resources>

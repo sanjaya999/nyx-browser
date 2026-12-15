@@ -1,6 +1,49 @@
-export const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
-export const DEFAULT_MAX_ACTIVE_RENDERERS = 6;
-export const MEMORY_SWEEP_INTERVAL_MS = 60 * 1000;
+import { freemem } from 'node:os';
+
+export const DEFAULT_IDLE_TIMEOUT_MS = 5 * 60_000;
+export const DEFAULT_MAX_ACTIVE_RENDERERS = 4;
+export const MEMORY_SWEEP_INTERVAL_MS = 5_000;
+
+export function pressurePolicy(freeMB: number) {
+  if (freeMB < 1024) return { tier: 'critical', idleTimeoutMs: 45_000, maxActiveRenderers: 1 } as const;
+  if (freeMB < 2048) return { tier: 'moderate', idleTimeoutMs: 120_000, maxActiveRenderers: 3 } as const;
+  return { tier: 'normal', idleTimeoutMs: DEFAULT_IDLE_TIMEOUT_MS, maxActiveRenderers: DEFAULT_MAX_ACTIVE_RENDERERS } as const;
+}
+
+export function systemFreeMB(
+  readSystem: () => { available?: number; free: number } = () => process.getSystemMemoryInfo(),
+  readBytes = freemem,
+): number {
+  try {
+    // Linux MemAvailable includes reclaimable cache. Electron reports KiB, Node bytes.
+    const info = readSystem();
+    const kb = info.available ?? info.free;
+    if (Number.isFinite(kb) && kb >= 0) return kb / 1024;
+  } catch { /* Fall back if Electron cannot read system memory. */ }
+  return readBytes() / (1024 * 1024);
+}
+
+interface ProcessSample {
+  pid: number;
+  memory?: { workingSetSize: number };
+}
+
+export function attributeMemory(metrics: readonly ProcessSample[], tabs: Iterable<readonly [number, number]>) {
+  const byPid = new Map<number, number>();
+  for (const { pid, memory } of metrics) {
+    if (pid > 0 && memory && Number.isFinite(memory.workingSetSize) && memory.workingSetSize >= 0)
+      byPid.set(pid, memory.workingSetSize / 1024);
+  }
+  // A renderer may serve multiple tabs. Report its working set on each, count it once in Nyx.
+  let totalMB = 0;
+  for (const mb of byPid.values()) totalMB += mb;
+  const tabMB: Record<number, number> = {};
+  for (const [id, pid] of tabs) {
+    const mb = byPid.get(pid);
+    if (mb !== undefined) tabMB[id] = mb;
+  }
+  return { totalMB: byPid.size ? totalMB : null, tabMB };
+}
 
 export interface MemoryTabSnapshot {
   id: number;
@@ -99,15 +142,16 @@ export class MemoryManager {
   private timer?: ReturnType<typeof setInterval>;
 
   constructor(
-    readonly idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS,
-    readonly maxActiveRenderers = DEFAULT_MAX_ACTIVE_RENDERERS,
+    readonly idleTimeoutMs?: number,
+    readonly maxActiveRenderers?: number,
   ) {}
 
-  evaluate(tabs: readonly MemoryTabSnapshot[], enabled: boolean, now = Date.now()): number[] {
+  evaluate(tabs: readonly MemoryTabSnapshot[], enabled: boolean, now = Date.now(),
+    policy = pressurePolicy(systemFreeMB())): number[] {
     return selectTabsToHibernate(tabs, now, {
       enabled,
-      idleTimeoutMs: this.idleTimeoutMs,
-      maxActiveRenderers: this.maxActiveRenderers,
+      idleTimeoutMs: this.idleTimeoutMs ?? policy.idleTimeoutMs,
+      maxActiveRenderers: this.maxActiveRenderers ?? policy.maxActiveRenderers,
     });
   }
 

@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_IDLE_TIMEOUT_MS,
   MemoryManager,
+  pressurePolicy,
+  systemFreeMB,
+  attributeMemory,
   canHibernateTab,
   isInternalOrBlankUrl,
   selectAllIdleTabsNow,
@@ -148,5 +151,62 @@ describe('MemoryManager hibernation policy', () => {
     manager.stop();
     vi.advanceTimersByTime(60_000);
     expect(sweep).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('adaptive pressure policy', () => {
+  it.each([
+    [8192, 'normal', 300_000, 4],
+    [2048, 'normal', 300_000, 4],
+    [2047.99, 'moderate', 120_000, 3],
+    [1024, 'moderate', 120_000, 3],
+    [1023.99, 'critical', 45_000, 1],
+    [0, 'critical', 45_000, 1],
+  ] as const)('selects the correct timeout and cap at %d MB', (mb, tier, idleTimeoutMs, maxActiveRenderers) => {
+    const policy = pressurePolicy(mb);
+    expect(policy).toEqual({ tier, idleTimeoutMs, maxActiveRenderers });
+    const manager = new MemoryManager();
+    const tabs = [makeTab({ id: 1 })];
+    expect(manager.evaluate(tabs, true, idleTimeoutMs - 1, policy)).toEqual([]);
+    expect(manager.evaluate(tabs, true, idleTimeoutMs, policy)).toEqual([1]);
+    const recent = Array.from({ length: 5 }, (_, id) => makeTab({ id, lastActiveAt: id }));
+    expect(manager.evaluate(recent, true, 5, policy)).toEqual(recent.slice(0, 5 - maxActiveRenderers).map(t => t.id));
+  });
+
+  it('keeps all protections under critical pressure and in a manual purge', () => {
+    const tabs = [
+      makeTab({ id: 1, active: true }), makeTab({ id: 2, audible: true }),
+      makeTab({ id: 3, playing: true }), makeTab({ id: 4, pinned: true }),
+      makeTab({ id: 5, loading: true }), makeTab({ id: 6, sleeping: true }),
+      makeTab({ id: 7, url: 'nyx://newtab/' }), makeTab({ id: 8, url: 'about:blank' }),
+      makeTab({ id: 9, url: ' ' }), makeTab({ id: 10, lastActiveAt: HOUR }),
+    ];
+    const manager = new MemoryManager();
+    expect(manager.evaluate(tabs, true, HOUR, pressurePolicy(32))).toEqual([10]);
+    expect(manager.evaluate(tabs, false, HOUR, pressurePolicy(32))).toEqual([]);
+    expect(manager.evaluateSleepNow(tabs)).toEqual([10]);
+  });
+
+  it('reads KiB and prefers reclaimable Linux memory, including a genuine zero', () => {
+    const read = vi.fn()
+      .mockReturnValueOnce({ free: 1024 * 1024 })
+      .mockReturnValueOnce({ free: 1234, available: 2048 * 1024 })
+      .mockReturnValueOnce({ free: 1234, available: 0 });
+    expect([systemFreeMB(read), systemFreeMB(read), systemFreeMB(read)]).toEqual([1024, 2048, 0]);
+    expect(systemFreeMB(() => { throw new Error('unavailable'); }, () => 1536 * 1024 ** 2)).toBe(1536);
+  });
+});
+
+describe('working set attribution', () => {
+  it('matches OS PIDs, includes non-tab processes once and skips unavailable renderers', () => {
+    const metrics = [
+      { pid: 101, memory: { workingSetSize: 512 } },
+      { pid: 102, memory: { workingSetSize: 3 * 1024 } },
+      { pid: 103, memory: { workingSetSize: 10 * 1024 } },
+      { pid: 104 }, { pid: 0, memory: { workingSetSize: 200 } },
+    ];
+    const usage = attributeMemory(metrics, [[1, 102], [2, 101], [3, 102], [4, 104], [5, 0], [6, 999]]);
+    expect(usage).toEqual({ totalMB: 13.5, tabMB: { 1: 3, 2: 0.5, 3: 3 } });
+    expect(attributeMemory([], [[1, 102]])).toEqual({ totalMB: null, tabMB: {} });
   });
 });

@@ -90,7 +90,11 @@ export interface RuleConfigs {
  * `token` is a lower-cased run of `[a-z0-9]` (length >= 3) that is guaranteed
  * to appear as a *whole* `[a-z0-9]+` token of the lower-cased request URL
  * whenever the pattern matches. `""` means "no safe token": the rule must be
- * evaluated for every request (wildcard bucket).
+ * evaluated for every request (wildcard bucket). Among the safe runs, the
+ * compiler prefers one that is not glued to `_` (so it is also a whole token
+ * when `_` counts as a token character), then a non-generic one (not
+ * `https`, `www`, `com`, `js`, ...), then the rarest across the ruleset, then
+ * the longest.
  *
  * `domains` / `excludedDomains` restrict the *source page* host (host or any
  * subdomain; `name.*` entries match any public suffix).
@@ -113,9 +117,13 @@ export interface AndroidRulesetV1 {
   version: 1;
   generatedAt: string;
   degraded: boolean;
-  /** Requests to these hosts (or any subdomain) are blocked (all resource types). */
+  /**
+   * Requests to these hosts (or any subdomain) are blocked (all resource types).
+   * Minimal: a subdomain of another entry is omitted, unless an exception
+   * domain sits on it or between the two. Matchers must check every parent.
+   */
   blockedDomains: string[];
-  /** Requests to these hosts (or any subdomain) are never blocked. */
+  /** Requests to these hosts (or any subdomain) are never blocked. Minimal in the same way. */
   exceptionDomains: string[];
   urlRules: AndroidUrlRule[];
   trackingParams: TrackingParamsConfig;

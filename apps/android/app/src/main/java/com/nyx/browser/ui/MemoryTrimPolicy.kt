@@ -9,7 +9,10 @@ data class TabMemoryCandidate(
 )
 
 object MemoryTrimPolicy {
-    const val MAX_LIVE_WEBVIEWS = 4
+    const val LOW_RAM_THRESHOLD_BYTES: Long = 4L * 1024L * 1024L * 1024L
+    const val MAX_LIVE_WEBVIEWS_LOW_RAM = 2
+    const val MAX_LIVE_WEBVIEWS_STANDARD = 3
+    const val MAX_LIVE_WEBVIEWS = MAX_LIVE_WEBVIEWS_STANDARD
 
     // Mirrors android.content.ComponentCallbacks2 levels for pure-JVM unit testing.
     const val TRIM_MEMORY_RUNNING_MODERATE = 5
@@ -21,6 +24,20 @@ object MemoryTrimPolicy {
     const val TRIM_MEMORY_COMPLETE = 80
 
     /**
+     * Computes the device-adaptive cap on live non-audible WebViews:
+     * - Low-RAM devices ([isLowRamDevice] == true or [totalRamBytes] < 4 GiB): 2 (active + 1 warm)
+     * - Standard devices (>= 4 GiB RAM): 3 (active + 2 warm)
+     * Audible/media-playing tabs are always exempt from this cap.
+     */
+    fun maxLiveWebViewsForDevice(isLowRamDevice: Boolean, totalRamBytes: Long): Int {
+        return if (isLowRamDevice || (totalRamBytes in 1L until LOW_RAM_THRESHOLD_BYTES)) {
+            MAX_LIVE_WEBVIEWS_LOW_RAM
+        } else {
+            MAX_LIVE_WEBVIEWS_STANDARD
+        }
+    }
+
+    /**
      * Critical safety invariants:
      * NEVER hibernate the active tab or any audible/media-playing tab.
      */
@@ -29,6 +46,18 @@ object MemoryTrimPolicy {
         if (tab.isActive) return false
         if (tab.isAudible) return false
         return true
+    }
+
+    /**
+     * Selects ALL eligible silent background tabs (oldest first) for immediate
+     * hibernation — used for critical memory pressure, onLowMemory(), and the
+     * user's manual "Free RAM Now" button. Active and audible tabs are NEVER included.
+     */
+    fun selectAllSilentTabs(tabs: List<TabMemoryCandidate>): List<String> {
+        return tabs
+            .filter { canHibernate(it) }
+            .sortedBy { it.lastActiveAtMs }
+            .map { it.id }
     }
 
     /**

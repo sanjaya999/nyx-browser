@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { address, HOME, parseAddress } from '../src/main/url';
@@ -43,6 +43,23 @@ describe('profile', () => {
       expect(restored.bookmarks).toEqual(store.bookmarks);
       expect(restored.mode('example.com')).toBe('off');
       expect(restored.settings.keepAlive).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('prunes legacy history and persists only the newest 1,000 visits', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nyx-profile-'));
+    try {
+      const file = join(dir, 'browser.json');
+      const history = Array.from({ length: 1500 }, (_, i) => ({ url: 'https://example.com/' + i, title: String(i) }));
+      writeFileSync(file, JSON.stringify({ history }));
+      const store = new Storage(dir);
+      expect(store.history).toEqual(history.slice(0, 1000));
+      const visit = { title: 'Latest', url: 'https://example.com/' };
+      store.recordVisit(visit);
+      expect(store.history).toEqual([visit, ...history.slice(0, 999)]);
+      expect(JSON.parse(readFileSync(file, 'utf8')).history).toEqual(store.history);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

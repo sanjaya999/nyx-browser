@@ -2,6 +2,7 @@ package com.nyx.browser.adblock
 
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
+import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -20,14 +21,66 @@ class CompiledRuleset(
     val tokenIndex: Map<String, List<UrlRule>>,
     val fallbackUrlRules: List<UrlRule>,
     val cosmeticGlobal: List<String>,
+    val cosmeticGlobalCss: String,
     val cosmeticByDomain: Map<String, CosmeticDomainRules>,
     val urlCleanerRules: UrlCleanerRules,
     val httpsFirstRules: HttpsFirstRules
 ) {
     companion object {
+        internal const val COSMETIC_HIDE_SUFFIX = " { display: none !important; }"
+
         private fun exactHashCapacity(expectedSize: Int): Int {
             if (expectedSize <= 0) return 0
             return (expectedSize / 0.75f).toInt() + 1
+        }
+
+        private fun internResourceType(raw: String): String {
+            return when (val lower = raw.lowercase(Locale.ROOT)) {
+                RequestTypeGuesser.TYPE_DOCUMENT -> RequestTypeGuesser.TYPE_DOCUMENT
+                RequestTypeGuesser.TYPE_SUBDOCUMENT -> RequestTypeGuesser.TYPE_SUBDOCUMENT
+                RequestTypeGuesser.TYPE_SCRIPT -> RequestTypeGuesser.TYPE_SCRIPT
+                RequestTypeGuesser.TYPE_STYLESHEET -> RequestTypeGuesser.TYPE_STYLESHEET
+                RequestTypeGuesser.TYPE_IMAGE -> RequestTypeGuesser.TYPE_IMAGE
+                RequestTypeGuesser.TYPE_FONT -> RequestTypeGuesser.TYPE_FONT
+                RequestTypeGuesser.TYPE_MEDIA -> RequestTypeGuesser.TYPE_MEDIA
+                RequestTypeGuesser.TYPE_XHR -> RequestTypeGuesser.TYPE_XHR
+                RequestTypeGuesser.TYPE_OTHER -> RequestTypeGuesser.TYPE_OTHER
+                else -> lower.intern()
+            }
+        }
+
+        private fun compactDomainList(items: List<String>): List<String> {
+            if (items.isEmpty()) return emptyList()
+            val normalized = ArrayList<String>(items.size)
+            for (d in items) {
+                val n = DomainUtils.normalizeHost(d)
+                if (n.isNotEmpty()) normalized.add(n)
+            }
+            return when (normalized.size) {
+                0 -> emptyList()
+                1 -> Collections.singletonList(normalized[0])
+                else -> {
+                    normalized.trimToSize()
+                    normalized
+                }
+            }
+        }
+
+        private fun compactStringList(items: List<String>): List<String> {
+            if (items.isEmpty()) return emptyList()
+            val cleaned = ArrayList<String>(items.size)
+            for (item in items) {
+                val trimmed = item.trim()
+                if (trimmed.isNotEmpty()) cleaned.add(trimmed)
+            }
+            return when (cleaned.size) {
+                0 -> emptyList()
+                1 -> Collections.singletonList(cleaned[0])
+                else -> {
+                    cleaned.trimToSize()
+                    cleaned
+                }
+            }
         }
 
         fun compile(raw: AndroidRulesetV1): CompiledRuleset {
@@ -43,41 +96,95 @@ class CompiledRuleset(
                 if (n.isNotEmpty()) exceptions.add(n)
             }
 
+            val resourceTypesPool = HashMap<List<String>, List<String>>(16)
+            fun compactResourceTypes(rawTypes: List<String>): List<String> {
+                if (rawTypes.isEmpty()) return emptyList()
+                val interned: List<String> = if (rawTypes.size == 1) {
+                    Collections.singletonList(internResourceType(rawTypes[0]))
+                } else {
+                    ArrayList<String>(rawTypes.size).apply {
+                        for (t in rawTypes) add(internResourceType(t))
+                    }
+                }
+                return resourceTypesPool.getOrPut(interned) { interned }
+            }
+
             val tokenMap = HashMap<String, ArrayList<UrlRule>>(exactHashCapacity(raw.urlRules.size))
             val fallback = ArrayList<UrlRule>()
             for (rule in raw.urlRules) {
+                val lowerPattern = rule.pattern.lowercase(Locale.ROOT)
+                val lowerToken = rule.token.lowercase(Locale.ROOT)
                 val normalizedRule = rule.copy(
-                    pattern = rule.pattern.lowercase(Locale.ROOT),
-                    token = rule.token.lowercase(Locale.ROOT),
-                    domains = rule.domains.map { DomainUtils.normalizeHost(it) }.filter { it.isNotEmpty() },
-                    notDomains = rule.notDomains.map { DomainUtils.normalizeHost(it) }.filter { it.isNotEmpty() },
-                    resourceTypes = rule.resourceTypes.map { it.lowercase(Locale.ROOT) }
+                    pattern = lowerPattern,
+                    token = lowerToken,
+                    domains = compactDomainList(rule.domains),
+                    notDomains = compactDomainList(rule.notDomains),
+                    resourceTypes = compactResourceTypes(rule.resourceTypes)
                 )
-                val token = normalizedRule.token.ifEmpty { extractBestToken(normalizedRule.pattern) }
+                val token = lowerToken.ifEmpty { extractBestToken(lowerPattern) }
                 if (token.length >= 3) {
                     tokenMap.getOrPut(token) { ArrayList(2) }.add(normalizedRule)
                 } else {
                     fallback.add(normalizedRule)
                 }
             }
-            for (bucket in tokenMap.values) {
-                bucket.trimToSize()
+
+            // Tightly size the token index and replace 1-element buckets with singleton lists.
+            val tokenIndex = HashMap<String, List<UrlRule>>(exactHashCapacity(tokenMap.size))
+            for ((k, bucket) in tokenMap) {
+                tokenIndex[k] = if (bucket.size == 1) {
+                    Collections.singletonList(bucket[0])
+                } else {
+                    bucket.trimToSize()
+                    bucket
+                }
             }
-            fallback.trimToSize()
+            val compactFallback: List<UrlRule> = when (fallback.size) {
+                0 -> emptyList()
+                1 -> Collections.singletonList(fallback[0])
+                else -> {
+                    fallback.trimToSize()
+                    fallback
+                }
+            }
+
+            // Deduplicate and pre-join global cosmetic CSS once per ruleset compilation.
+            val globalSeen = LinkedHashSet<String>(exactHashCapacity(raw.cosmeticGlobal.size))
+            for (selector in raw.cosmeticGlobal) {
+                val trimmed = selector.trim()
+                if (trimmed.isNotEmpty()) globalSeen.add(trimmed)
+            }
+            val cosmeticGlobal: List<String> = if (globalSeen.isEmpty()) {
+                emptyList()
+            } else {
+                ArrayList(globalSeen)
+            }
+            val cosmeticGlobalCss: String = if (cosmeticGlobal.isEmpty()) {
+                ""
+            } else {
+                cosmeticGlobal.joinToString(", ") + COSMETIC_HIDE_SUFFIX
+            }
 
             val cosmeticByDomain = HashMap<String, CosmeticDomainRules>(exactHashCapacity(raw.cosmeticByDomain.size))
             for ((domain, rules) in raw.cosmeticByDomain) {
                 val n = DomainUtils.normalizeHost(domain)
-                if (n.isNotEmpty()) cosmeticByDomain[n] = rules
+                if (n.isNotEmpty()) {
+                    val hide = compactStringList(rules.hide)
+                    val unhide = compactStringList(rules.unhide)
+                    if (hide.isNotEmpty() || unhide.isNotEmpty()) {
+                        cosmeticByDomain[n] = CosmeticDomainRules(hide = hide, unhide = unhide)
+                    }
+                }
             }
 
             return CompiledRuleset(
                 version = raw.version,
                 blockedDomains = blocked,
                 exceptionDomains = exceptions,
-                tokenIndex = tokenMap,
-                fallbackUrlRules = fallback,
-                cosmeticGlobal = ArrayList(raw.cosmeticGlobal),
+                tokenIndex = tokenIndex,
+                fallbackUrlRules = compactFallback,
+                cosmeticGlobal = cosmeticGlobal,
+                cosmeticGlobalCss = cosmeticGlobalCss,
                 cosmeticByDomain = cosmeticByDomain,
                 urlCleanerRules = raw.urlCleaner,
                 httpsFirstRules = raw.httpsFirst
@@ -171,28 +278,40 @@ class AdBlockEngine(
             return BlockDecision(blocked = false, reason = "exception-domain", resourceType = resourceType)
         }
 
-        // 2. Collect candidate URL rules from inverted token index + fallback
-        val candidateRules = ArrayList<UrlRule>(8)
-        val seen = HashSet<UrlRule>(8)
+        // 2. Collect candidate URL rules lazily from inverted token index + fallback
+        var candidateRules: ArrayList<UrlRule>? = null
+        var seen: HashSet<UrlRule>? = null
         val tokens = CompiledRuleset.tokenize(lowerUrl)
         for (token in tokens) {
             val list = ruleset.tokenIndex[token] ?: continue
+            if (candidateRules == null) {
+                candidateRules = ArrayList(8)
+                seen = HashSet(8)
+            }
             for (rule in list) {
-                if (seen.add(rule)) {
+                if (seen!!.add(rule)) {
                     candidateRules.add(rule)
                 }
             }
         }
-        for (rule in ruleset.fallbackUrlRules) {
-            if (seen.add(rule)) {
-                candidateRules.add(rule)
+        if (ruleset.fallbackUrlRules.isNotEmpty()) {
+            if (candidateRules == null) {
+                candidateRules = ArrayList(ruleset.fallbackUrlRules.size)
+                seen = HashSet(ruleset.fallbackUrlRules.size)
+            }
+            for (rule in ruleset.fallbackUrlRules) {
+                if (seen!!.add(rule)) {
+                    candidateRules.add(rule)
+                }
             }
         }
 
         // 2a. URL exception rules override everything
-        for (rule in candidateRules) {
-            if (rule.isException && matchesUrlRule(rule, lowerUrl, pageHost, isThirdParty, resourceType, shieldsLevel)) {
-                return BlockDecision(blocked = false, reason = "exception-url:${rule.pattern}", resourceType = resourceType)
+        if (candidateRules != null) {
+            for (rule in candidateRules) {
+                if (rule.isException && matchesUrlRule(rule, lowerUrl, pageHost, isThirdParty, resourceType, shieldsLevel)) {
+                    return BlockDecision(blocked = false, reason = "exception-url:${rule.pattern}", resourceType = resourceType)
+                }
             }
         }
 
@@ -202,9 +321,11 @@ class AdBlockEngine(
         }
 
         // 4. URL blocking rules
-        for (rule in candidateRules) {
-            if (!rule.isException && matchesUrlRule(rule, lowerUrl, pageHost, isThirdParty, resourceType, shieldsLevel)) {
-                return BlockDecision(blocked = true, reason = "url:${rule.pattern}", resourceType = resourceType)
+        if (candidateRules != null) {
+            for (rule in candidateRules) {
+                if (!rule.isException && matchesUrlRule(rule, lowerUrl, pageHost, isThirdParty, resourceType, shieldsLevel)) {
+                    return BlockDecision(blocked = true, reason = "url:${rule.pattern}", resourceType = resourceType)
+                }
             }
         }
 
@@ -241,23 +362,46 @@ class AdBlockEngine(
         val ruleset = compiledRef.get()
         val normalized = DomainUtils.normalizeHost(host)
 
+        if (normalized.isEmpty()) {
+            return ruleset.cosmeticGlobalCss
+        }
+
+        val domainRulesList = DomainUtils.collectSuffixMatches(normalized, ruleset.cosmeticByDomain)
+        if (domainRulesList.isEmpty()) {
+            // Fast path (~95% of sites): zero-allocation reuse of pre-joined global cosmetic CSS.
+            return ruleset.cosmeticGlobalCss
+        }
+
+        val hasUnhide = domainRulesList.any { it.unhide.isNotEmpty() }
+        if (!hasUnhide) {
+            val domainHide = LinkedHashSet<String>(8)
+            for (rules in domainRulesList) {
+                domainHide.addAll(rules.hide)
+            }
+            if (domainHide.isEmpty()) {
+                return ruleset.cosmeticGlobalCss
+            }
+            val domainCss = domainHide.joinToString(", ") + CompiledRuleset.COSMETIC_HIDE_SUFFIX
+            return if (ruleset.cosmeticGlobalCss.isEmpty()) {
+                domainCss
+            } else {
+                "${ruleset.cosmeticGlobalCss}\n$domainCss"
+            }
+        }
+
         val hideSet = LinkedHashSet<String>(ruleset.cosmeticGlobal.size + 16)
         hideSet.addAll(ruleset.cosmeticGlobal)
-
-        if (normalized.isNotEmpty()) {
-            val domainRulesList = DomainUtils.collectSuffixMatches(normalized, ruleset.cosmeticByDomain)
-            for (rules in domainRulesList) {
-                hideSet.addAll(rules.hide)
-            }
-            for (rules in domainRulesList) {
-                for (unhide in rules.unhide) {
-                    hideSet.remove(unhide)
-                }
+        for (rules in domainRulesList) {
+            hideSet.addAll(rules.hide)
+        }
+        for (rules in domainRulesList) {
+            for (unhide in rules.unhide) {
+                hideSet.remove(unhide)
             }
         }
 
         if (hideSet.isEmpty()) return ""
-        return hideSet.joinToString(", ") + " { display: none !important; }"
+        return hideSet.joinToString(", ") + CompiledRuleset.COSMETIC_HIDE_SUFFIX
     }
 
     fun incrementBlockedCount(tabId: String): Int {
@@ -288,8 +432,13 @@ class AdBlockEngine(
             "utf-8",
             statusCode,
             reasonPhrase,
-            mapOf("X-Nyx-Blocked" to "1"),
-            ByteArrayInputStream(ByteArray(0))
+            BLOCKED_RESPONSE_HEADERS,
+            ByteArrayInputStream(EMPTY_BYTES)
         )
+    }
+
+    companion object {
+        private val BLOCKED_RESPONSE_HEADERS = mapOf("X-Nyx-Blocked" to "1")
+        private val EMPTY_BYTES = ByteArray(0)
     }
 }

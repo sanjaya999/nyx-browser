@@ -13,6 +13,11 @@
       <div id="tabs"></div>
       <button id="new" data-icon="plus" title="New tab (Ctrl+T)"></button>
       <button id="reopen" data-icon="restore" title="Reopen closed tab (Ctrl+Shift+T)"></button>
+      <button id="memory" title="Nyx RAM and sleeping tabs">
+        <span id="ram">— MB</span>
+        <span id="pressure" class="pressure"></span>
+        <span id="sleeping" data-icon="moon"></span>
+      </button>
       <button id="private" data-icon="mask" title="Open private window (Ctrl+Shift+N)">Private</button>
     </div>
     <nav>
@@ -24,7 +29,7 @@
         <input id="url" aria-label="Address or search" spellcheck="false" autocomplete="off">
         <button id="bookmark" data-icon="star" title="Bookmark this page"></button>
       </div>
-      <button id="shields" data-icon="shields" title="Shields"><b id="count"></b></button>
+      <button id="shields" data-icon="shields" title="Shields and memory"><b id="count"></b></button>
       <button id="bookmarks" data-icon="bookmarks" title="Bookmarks"></button>
       <button id="history" data-icon="history" title="History (Ctrl+H)"></button>
       <button id="downloads" data-icon="downloads" title="Downloads (Ctrl+J)"></button>

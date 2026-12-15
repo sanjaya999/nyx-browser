@@ -12,6 +12,7 @@ import com.nyx.browser.adblock.ShieldsStore
 import com.nyx.browser.adblock.UrlRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -194,6 +195,36 @@ class AdBlockEngineTest {
         assertTrue(ytMusicCss.endsWith("{ display: none !important; }"))
 
         assertEquals("", engine.getCosmeticCssForHost("music.youtube.com", ShieldsLevel.OFF))
+    }
+
+    @Test
+    fun cachesGlobalCosmeticCssAndInternsResourceTypes() {
+        val engine = createEngine()
+        val ruleset = engine.currentRuleset()
+
+        val cssA = engine.getCosmeticCssForHost("example.com")
+        val cssB = engine.getCosmeticCssForHost("another-site.org")
+        assertEquals(".adsbygoogle, .ad-banner { display: none !important; }", ruleset.cosmeticGlobalCss)
+        assertSame(ruleset.cosmeticGlobalCss, cssA)
+        assertSame(cssA, cssB)
+
+        val beaconRules = ruleset.tokenIndex["beacon"]
+        assertTrue(beaconRules != null && beaconRules.size == 1)
+        assertSame(RequestTypeGuesser.TYPE_SCRIPT, beaconRules!![0].resourceTypes[0])
+
+        // Domain with hide-only rules appends compact domain CSS without rebuilding global selectors
+        val hideOnlyEngine = AdBlockEngine(
+            AndroidRulesetV1(
+                cosmeticGlobal = listOf(".global-ad"),
+                cosmeticByDomain = mapOf(
+                    "news.example.com" to CosmeticDomainRules(hide = listOf(".promo-box"))
+                )
+            )
+        )
+        val newsCss = hideOnlyEngine.getCosmeticCssForHost("news.example.com")
+        assertTrue(newsCss.contains(".global-ad"))
+        assertTrue(newsCss.contains(".promo-box"))
+        assertTrue(newsCss.endsWith("{ display: none !important; }"))
     }
 
     @Test

@@ -32,14 +32,18 @@ export {
   compileAndroid,
   parseAndroidLine,
   computeToken,
+  tokenCandidates,
+  pruneRedundantSubdomains,
   isSupportedSelector,
   parseScriptletArgs,
   ALL_RESOURCE_TYPES,
   DEFAULT_ANDROID_LIMITS,
+  GENERIC_TOKENS,
   type AndroidLimits,
   type CompileAndroidOptions,
   type CompileAndroidResult,
   type AndroidCompileStats,
+  type TokenCandidate,
 } from './compile-android';
 export {
   AndroidMatcher,

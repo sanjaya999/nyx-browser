@@ -8,6 +8,12 @@
  *   1. window.__nyxMediaReporter(state)        — desktop preload (contextBridge), receives an object
  *   2. window.nyxMedia.postMessage(json)       — Android WebMessageListener / JS interface, receives a JSON string
  *
+ * Memory: the active element is held strongly only while it is in the document,
+ * playing, or paused from the shell's controls (so a detached `new Audio()` can
+ * still be resumed from the notification). Once it is detached and idle it is
+ * held through a WeakRef, so a page that drops it lets it (and its media
+ * buffers) be garbage-collected.
+ *
  * Plain ES2020 IIFE, no imports, no dynamic code evaluation or HTML-string sinks, idempotent. Inject at
  * document-start in the MAIN world of every frame.
  */
@@ -24,7 +30,10 @@
   var ACTIONS = ['play', 'pause', 'stop', 'seekbackward', 'seekforward', 'seekto', 'previoustrack', 'nexttrack'];
   var handlers = Object.create(null); // action -> page handler
   var tracked = typeof WeakSet === 'function' ? new WeakSet() : null;
-  var activeEl = null;
+  var canWeakRef = typeof WeakRef === 'function';
+  var activeEl = null; // strong: in the document, playing, or paused by control()
+  var activeRef = null; // WeakRef to a detached, idle active element
+  var holdActive = false; // control() paused the detached activeEl: keep it so it can be resumed
   var lastTimeupdate = 0;
   var lastSentKey = '';
   var isTop = false;
@@ -60,8 +69,32 @@
     return !!el && !el.paused && !el.ended && el.readyState > 2;
   }
 
+  function setActive(el) {
+    activeEl = el;
+    activeRef = null;
+    holdActive = false;
+  }
+
+  /** The active element or null. A detached, idle one is demoted to a WeakRef so the page can drop it. */
+  function getActive() {
+    var el = activeEl;
+    if (el) {
+      if (canWeakRef && !holdActive && el.isConnected === false && el.paused) {
+        activeEl = null;
+        activeRef = new WeakRef(el);
+      }
+      return el;
+    }
+    if (!activeRef) return null;
+    el = activeRef.deref();
+    if (!el) activeRef = null;
+    else if (el.isConnected || !el.paused) setActive(el); // back in the document or playing again
+    return el || null;
+  }
+
   function pickElement() {
-    if (activeEl && (activeEl.isConnected || !activeEl.paused)) return activeEl;
+    var active = getActive();
+    if (active && (active.isConnected || !active.paused)) return active;
     try {
       var list = document.querySelectorAll('video, audio');
       var fallback = null;
@@ -69,9 +102,9 @@
         if (isPlaying(list[i])) return list[i];
         if (!fallback && list[i].currentSrc) fallback = list[i];
       }
-      return fallback || activeEl;
+      return fallback || active;
     } catch (_e) {
-      return activeEl;
+      return active;
     }
   }
 
@@ -157,16 +190,18 @@
   var MEDIA_EVENTS = ['play', 'playing', 'pause', 'ended', 'ratechange', 'durationchange', 'emptied', 'volumechange'];
 
   function onMediaEvent(e) {
+    var type = e.type;
+    // timeupdate fires ~4x per second per element: drop it before any other work while throttled.
+    if (type === 'timeupdate' && Date.now() - lastTimeupdate < 1000) return;
     var el = e.target;
     if (!el || (el.tagName !== 'VIDEO' && el.tagName !== 'AUDIO')) return;
-    if (e.type === 'play' || e.type === 'playing') activeEl = el;
-    else if (el !== activeEl && !isPlaying(el) && activeEl) return; // ignore background elements once one is active
-    if (e.type === 'timeupdate') {
-      var now = Date.now();
-      if (now - lastTimeupdate < 1000) return;
-      lastTimeupdate = now;
+    if (type === 'play' || type === 'playing') setActive(el);
+    else {
+      var active = getActive();
+      if (el !== active && !isPlaying(el) && active) return; // ignore background elements once one is active
     }
-    report(e.type);
+    if (type === 'timeupdate') lastTimeupdate = Date.now();
+    report(type);
   }
 
   // Document-level capture sees media events of attached elements (they do not bubble).
@@ -190,7 +225,7 @@
       var wrappedPlay = {
         play: function play() {
           try {
-            activeEl = this;
+            setActive(this);
             track(this);
           } catch (_e) {
             /* ignore */
@@ -329,9 +364,11 @@
         }
         case 'pause':
           el.pause();
+          if (el === activeEl && el.isConnected === false) holdActive = true;
           return true;
         case 'stop':
           el.pause();
+          if (el === activeEl && el.isConnected === false) holdActive = true;
           try {
             el.currentTime = 0;
           } catch (_e) {
