@@ -12,14 +12,30 @@ android {
         applicationId = "com.nyx.browser"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // CI overrides these so every signed build upgrades cleanly in place.
+        versionCode = (System.getenv("NYX_VERSION_CODE") ?: "1").toInt()
+        versionName = System.getenv("NYX_VERSION_NAME") ?: "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // Release signing: provided by CI secrets (or a local env), never committed.
+    val keystorePath = System.getenv("NYX_KEYSTORE_FILE")
+    val releaseSigning = if (!keystorePath.isNullOrBlank() && file(keystorePath).exists()) {
+        signingConfigs.create("release") {
+            storeFile = file(keystorePath)
+            storePassword = System.getenv("NYX_KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("NYX_KEY_ALIAS") ?: "nyx"
+            keyPassword = System.getenv("NYX_KEY_PASSWORD")
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
+    } else null
+
     buildTypes {
         release {
+            if (releaseSigning != null) signingConfig = releaseSigning
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
