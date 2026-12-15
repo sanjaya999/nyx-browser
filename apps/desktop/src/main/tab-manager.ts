@@ -32,6 +32,7 @@ export class TabManager {
   readonly memory = new MemoryManager();
   active = 0;
   panel: Panel | null = null;
+  suggestionCount = 0;
   find = false;
   matches = '';
   private closed: string[] = [];
@@ -88,7 +89,7 @@ export class TabManager {
 
   layout() {
     const { width, height } = this.win.getContentBounds();
-    const y = CHROME_HEIGHT + (this.media.player ? 44 : 0) + (this.find ? 40 : 0);
+    const y = CHROME_HEIGHT + this.suggestionCount * 36 + (this.media.player ? 44 : 0) + (this.find ? 40 : 0);
     for (const [id, { view, error }] of this.tabs) {
       if (!view) continue;
       view.setVisible(id === this.active && !error);

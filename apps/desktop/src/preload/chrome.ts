@@ -4,6 +4,9 @@ const bridge: Window['nyxChrome'] = {
   send(action, ...args) {
     ipcRenderer.send('nyx:command', action, ...args);
   },
+  onSuggestions(callback) {
+    ipcRenderer.on('nyx:suggestions', (_, items) => callback(items));
+  },
   subscribe(callback) {
     ipcRenderer.on('nyx:state', (_, state) => callback(state));
   },

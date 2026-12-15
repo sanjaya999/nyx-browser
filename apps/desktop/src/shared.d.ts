@@ -1,5 +1,5 @@
 type Mode = 'strict' | 'standard' | 'off';
-type Panel = 'shields' | 'bookmarks' | 'history' | 'downloads';
+type Panel = 'menu' | 'settings' | 'passwords' | 'shields' | 'bookmarks' | 'history' | 'downloads';
 type Engine = 'DuckDuckGo' | 'Google';
 type MediaCommand = 'toggle' | 'previous' | 'next';
 interface Entry { url: string; title: string }
@@ -15,12 +15,16 @@ interface MemoryReport {
   tabMB: Partial<Record<number, number>>;
 }
 interface BrowserState {
+  suggestions: boolean; rememberHistory: boolean; autofill: boolean;
+  loginSite: string; accounts: string[]; vault: boolean;
   tabs: TabInfo[]; active: number; private: boolean; panel: Panel | null;
   find: boolean; matches: string; mode: Mode; keepAlive: boolean; tray: boolean;
   memorySaver: boolean; sleepingCount: number; engine: Engine;
   player?: MediaState & { id: number }; bookmarks: Entry[]; history: Entry[]; downloads: DownloadInfo[];
 }
 interface Actions {
+  devtools: []; suggest: [string | null]; suggestions: [boolean]; rememberHistory: [boolean]; autofill: [boolean];
+  fill: [string, string]; forget: [string, string];
   new: []; switch: [number]; close: [number]; mute: [number]; reopen: []; private: [];
   navigate: [string]; back: []; forward: []; reload: []; bookmark: []; remove: [string]; clear: [];
   panel: [Panel | null]; mode: [Mode]; keepAlive: [boolean]; tray: [boolean];
@@ -31,6 +35,7 @@ interface Actions {
 interface Window {
   nyxChrome: {
     send<K extends keyof Actions>(action: K, ...args: Actions[K]): void;
+    onSuggestions(cb: (items: Entry[]) => void): void;
     subscribe(cb: (state: BrowserState) => void): void;
     onMemory(cb: (report: MemoryReport) => void): void;
     onPurged(cb: (slept: number) => void): void;

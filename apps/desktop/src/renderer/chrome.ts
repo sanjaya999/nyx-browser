@@ -6,6 +6,7 @@
   const field = (id: string) => $<HTMLInputElement>('#' + id);
   const url = field('url'), query = field('query'), filter = field('filter');
   const paths: Record<string, string> = {
+    key: 'M14 10a5 5 0 1 0-4 4l2 2h3v3h3v2h4v-4zM7 7h.1',
     plus: 'M5 12h14M12 5v14', close: 'M6 6l12 12M18 6 6 18',
     back: 'M20 12H4m7-7-7 7 7 7', forward: 'M4 12h16m-7-7 7 7-7 7',
     reload: 'M20 10a8 8 0 1 0 0 5M20 4v6h-6',
@@ -63,7 +64,7 @@
   $('#sleeping').append(sleepingCount);
   let lastTabs = '';
   let lastPanel = '';
-  const panels: Panel[] = ['shields', 'bookmarks', 'history', 'downloads'];
+  const panels: Panel[] = ['menu', 'passwords', 'shields', 'bookmarks', 'history', 'downloads'];
   for (const panel of panels) btn(panel).onclick = () => send('panel', state.panel === panel ? null : panel);
   for (const id of ['new','private','reopen','back','forward','reload','bookmark'] as const)
     btn(id).onclick = () => send(id);
@@ -80,11 +81,33 @@
   query.oninput = () => send('search', query.value, true, false);
   query.onkeydown = e => { if (e.key === 'Enter') send('search', query.value, !e.shiftKey, true); };
   const displayURL = () => active.url.startsWith('nyx:') ? '' : active.url;
-  url.onfocus = () => url.select();
-  url.onblur = () => { if (active) url.value = displayURL(); };
+  const suggestions = $('#suggestions');
+  let cursor = -1;
+  let results: Entry[] = [];
+  window.nyxChrome.onSuggestions(items => {
+    cursor = -1;
+    results = items;
+    suggestions.hidden = !items.length;
+    suggestions.replaceChildren(...items.map(entry => {
+      const row = button(entry.title, () => { send('navigate', entry.url); url.blur(); });
+      row.onmousedown = e => e.preventDefault();
+      row.replaceChildren(node('strong', entry.title), node('small', entry.url));
+      return row;
+    }));
+  });
+  url.onfocus = () => { url.select(); send('suggest', ''); };
+  url.oninput = () => send('suggest', url.value);
+  url.onblur = () => { send('suggest', null); if (active) url.value = displayURL(); };
   url.onkeydown = e => {
-    if (e.key === 'Enter') { send('navigate', url.value); url.blur(); }
-    if (e.key === 'Escape') { url.value = displayURL(); url.select(); }
+    if (e.isComposing) return;
+    if (results.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      e.preventDefault();
+      cursor = e.key === 'ArrowDown' ? (cursor + 1) % results.length :
+        (cursor <= 0 ? results.length : cursor) - 1;
+      [...suggestions.children].forEach((el, i) => el.classList.toggle('selected', i === cursor));
+    }
+    if (e.key === 'Enter') { send('navigate', results[cursor]?.url ?? url.value); url.blur(); }
+    if (e.key === 'Escape') { url.value = displayURL(); url.select(); send('suggest', null); }
   };
   focusAddress(() => { url.focus(); url.select(); });
 
@@ -106,7 +129,7 @@
       badge.textContent = tier;
       badge.dataset.tier = memory?.tier ?? '';
     }
-    if (state.panel === 'shields') {
+    if (state.panel === 'shields' || state.panel === 'settings') {
       $('#nyx-ram').textContent = total;
       $('#sleep-count').textContent = sleeping;
     }
@@ -121,7 +144,7 @@
   });
   onPurged(slept => {
     purgeResult = slept === 1 ? '1 tab put to sleep.' : slept + ' tabs put to sleep.';
-    if (state?.panel === 'shields') $('#purge-result').textContent = purgeResult;
+    if (state?.panel === 'shields' || state?.panel === 'settings') $('#purge-result').textContent = purgeResult;
   });
 
   function tabElement(tab: TabInfo) {
@@ -164,8 +187,44 @@
     $('h2').textContent = panel === 'shields' ? 'Shields & memory' : panel[0].toUpperCase() + panel.slice(1);
     const items = $('#items');
     items.replaceChildren();
-    filter.hidden = panel === 'shields';
-    if (panel === 'shields') {
+    filter.hidden = !['bookmarks', 'downloads', 'history'].includes(panel);
+    if (panel === 'menu') {
+      const open = (name: Panel) => () => send('panel', name);
+      const run = (action: 'new' | 'private' | 'reopen') => () => { send('panel', null); send(action); };
+      items.append(button('New tab', run('new')), button('New private window', run('private')),
+        button('Reopen closed tab', run('reopen')), node('hr'),
+        button('Passwords & autofill', open('passwords')), button('Bookmarks', open('bookmarks')),
+        button('History', open('history')), button('Downloads', open('downloads')),
+        button('Find in page', () => { send('panel', null); send('find', true); }), node('hr'),
+        button('Shields', open('shields')), button('Settings', open('settings')),
+        button('Developer tools · F12', () => send('devtools')));
+      return;
+    }
+    if (panel === 'passwords') {
+      $('h2').textContent = 'Passwords & autofill';
+      if (state.private) { items.append(node('p', 'Unavailable in private windows.')); return; }
+      items.append(checkbox('Save and fill passwords', state.autofill, v => send('autofill', v)));
+      if (!state.vault) items.append(node('p', 'Saving and filling require a sandboxed browser and an unlocked system keyring.'));
+      if (!state.loginSite) { items.append(node('p', 'Open an HTTPS login page first.')); return; }
+      items.append(node('h3', state.loginSite));
+      if (!state.accounts.length) items.append(node('p', 'No saved logins here. Submit a sign-in form and choose Save when Nyx asks.'));
+      const site = state.loginSite;
+      for (const name of state.accounts) {
+        const row = node('div', '', 'row');
+        const fill = button('Fill', () => send('fill', site, name));
+        fill.disabled = !state.vault || !state.autofill;
+        row.append(node('span', name || 'No username', 'item'), fill,
+          button('Delete', () => { if (confirm('Delete this saved login?')) send('forget', site, name); }));
+        items.append(row);
+      }
+      return;
+    }
+    if (panel === 'shields' || panel === 'settings') {
+      if (panel === 'settings' && !state.private) {
+        items.append(checkbox('Save history', state.rememberHistory, v => send('rememberHistory', v)),
+          checkbox('Suggest history and bookmarks', state.suggestions, v => send('suggestions', v)),
+          checkbox('Save and fill passwords', state.autofill, v => send('autofill', v)));
+      }
       const card = node('div', '', 'memory-card');
       const row = node('div', '', 'memory-row');
       const total = node('strong');
@@ -251,6 +310,7 @@
       lastTabs = tabsKey;
       $('#tabs').replaceChildren(...state.tabs.map(tabElement));
     }
+    if (switched && document.activeElement === url) send('suggest', null);
     if (switched) $('.tab.active').scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (switched || document.activeElement !== url) url.value = displayURL();
     url.placeholder = 'Search ' + state.engine + ' or enter address';
@@ -263,6 +323,7 @@
     btn('reload').replaceChildren(icon(active.loading ? 'close' : 'reload'));
     btn('reload').title = active.loading ? 'Stop' : 'Reload';
     document.body.classList.toggle('loading', active.loading && !active.error);
+    btn('passwords').classList.toggle('available', state.autofill && state.accounts.length > 0);
     btn('bookmark').classList.toggle('selected', state.bookmarks.some(e => e.url === active.url));
     $('#count').textContent = active.blocked ? String(active.blocked) : '';
     for (const panel of panels) btn(panel).classList.toggle('selected', panel === state.panel);
@@ -278,15 +339,17 @@
     $('#finder').hidden = !state.find;
     $('#matches').textContent = state.matches;
     if (finding) { query.value = ''; query.focus(); }
-    const panelKey = JSON.stringify([state.panel, state.panel === 'shields'
-      ? [active.url, state.mode, state.keepAlive, state.tray, state.memorySaver, state.engine]
+    const panelKey = JSON.stringify([state.panel, state.panel === 'menu' ? null : state.panel === 'passwords'
+      ? [state.loginSite, state.accounts, state.vault, state.autofill]
+      : state.panel === 'settings' || state.panel === 'shields'
+      ? [active.url, state.mode, state.keepAlive, state.tray, state.memorySaver, state.engine, state.suggestions, state.rememberHistory, state.autofill]
       : state.panel && state[state.panel]]);
     const panelChanged = panelKey !== lastPanel;
     if (panelChanged) {
       lastPanel = panelKey;
       drawPanel();
     }
-    if (state.panel === 'shields' && /^https?:/.test(active.url))
+    if ((state.panel === 'shields' || state.panel === 'settings') && /^https?:/.test(active.url))
       $('.metric').textContent = active.blocked + ' blocked in this tab';
     if (panelChanged || sleepChanged) updateMemory();
   });

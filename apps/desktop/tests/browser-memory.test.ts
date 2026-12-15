@@ -28,6 +28,7 @@ vi.mock('electron', async () => {
     setBackgroundThrottling = vi.fn();
     send = vi.fn();
     focus = vi.fn();
+    toggleDevTools = vi.fn();
     close = vi.fn(() => expect(this.eventNames()).toEqual([]));
   }
   class BrowserWindow extends EventEmitter {
@@ -104,6 +105,18 @@ describe('desktop memory and state IPC', () => {
     browser.refresh();
     browser.win.emit('closed');
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('opens settings and active-tab DevTools only for shell commands', () => {
+    const sender = browser.win.webContents;
+    const wc = browser.tabs.wc;
+    ipcMain.emit('nyx:command', { sender: wc, senderFrame: wc.mainFrame }, 'devtools');
+    expect(wc.toggleDevTools).not.toHaveBeenCalled();
+    ipcMain.emit('nyx:command', { sender, senderFrame: sender.mainFrame }, 'panel', 'settings');
+    expect(browser.tabs.panel).toBe('settings');
+    ipcMain.emit('nyx:command', { sender, senderFrame: sender.mainFrame }, 'devtools');
+    expect(wc.toggleDevTools).toHaveBeenCalledOnce();
+    expect(browser.tabs.panel).toBeNull();
   });
 
   it('drops download progress listeners when a window closes', () => {

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { Downloads } from './downloads';
 import { attributeMemory, pressurePolicy, systemFreeMB } from './memory-manager';
+import { loginOrigin, vaultAvailable } from './logins';
 import { Storage } from './storage';
 import type { NyxBlockingContext } from './shields';
 import { TabManager } from './tab-manager';
@@ -83,6 +84,7 @@ export class Browser {
       };
       const command = input.control && Object.hasOwn(commands, key) ? commands[key]
         : key === 'escape' ? () => { if (t.find) t.setFind(false); else t.panel = null; }
+        : key === 'f12' || (input.control && input.shift && key === 'i') ? () => t.wc.toggleDevTools()
         : key === 'f5' ? () => t.wc.reload() : undefined;
       if (command) { e.preventDefault(); command(); this.refreshNow(); }
     });
@@ -116,7 +118,11 @@ export class Browser {
     t.layout();
     this.tray.update();
     const p = t.profile;
+    const loginSite = this.incognito || t.current.error ? '' : loginOrigin(t.current.url);
     const state: BrowserState = {
+      suggestions: p.settings.suggestions, rememberHistory: p.settings.rememberHistory, autofill: p.settings.autofill,
+      loginSite, vault: !this.incognito && t.panel === 'passwords' && vaultAvailable(),
+      accounts: loginSite ? p.logins.filter(l => l.origin === loginSite).map(l => l.username) : [],
       active: t.active, tabs: t.list(), private: this.incognito, panel: t.panel,
       find: t.find, matches: t.matches, mode: p.mode(hostname(t.current.url)),
       keepAlive: p.settings.keepAlive, tray: p.settings.closeToTrayWhilePlaying,

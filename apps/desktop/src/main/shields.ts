@@ -93,6 +93,8 @@ export class NyxBlockingContext {
       const host = hostname(url);
       const excluded = visibilitySpoofExclude.some(site => host === site || host.endsWith('.' + site));
       event.returnValue = {
+        logins: !!profile?.settings.autofill && event.sender.session.isPersistent() &&
+          !app.commandLine.hasSwitch('no-sandbox'),
         keepAlive: !!profile?.settings.keepAlive && !excluded,
         strict: profile?.mode(host) === 'strict',
       };

@@ -27,6 +27,7 @@
       <div id="address">
         <span id="security"></span>
         <input id="url" aria-label="Address or search" spellcheck="false" autocomplete="off">
+        <button id="passwords" data-icon="key" title="Passwords &amp; autofill" aria-label="Passwords &amp; autofill"></button>
         <button id="bookmark" data-icon="star" title="Bookmark this page"></button>
       </div>
       <button id="shields" data-icon="shields" title="Shields and memory"><b id="count"></b></button>
@@ -34,7 +35,9 @@
       <button id="history" data-icon="history" title="History (Ctrl+H)"></button>
       <button id="downloads" data-icon="downloads" title="Downloads (Ctrl+J)"></button>
       <button id="find" data-icon="search" title="Find in page (Ctrl+F)"></button>
+      <button id="menu" title="Menu and settings" aria-label="Menu and settings">⋮</button>
     </nav>
+    <div id="suggestions" hidden></div>
     <section id="player" hidden>
       <button id="jump" data-icon="music" title="Go to playing tab"><strong></strong><small></small></button>
       <button id="previous" data-icon="previous" title="Previous"></button>

@@ -12,8 +12,10 @@ function inject(func: () => void) {
   }
 }
 
+let loginEnabled = false;
 if (/^https?:$/.test(location.protocol)) {
   const options = ipcRenderer.sendSync('nyx:page-options');
+  loginEnabled = options.logins;
   let started = false;
   let last = '';
   function report(payload: unknown) {
@@ -42,4 +44,33 @@ if (/^https?:$/.test(location.protocol)) {
   if (options.keepAlive) inject(visibility);
   if (options.strict) inject(defuser);
   inject(mediaBridge);
+}
+
+// Isolated preload. No password API is exposed to the page or its subframes.
+if (loginEnabled && process.isMainFrame && location.protocol === 'https:') {
+  const usable = (i: HTMLInputElement) => !i.disabled && !i.readOnly && i.getClientRects().length > 0;
+  function fields(root: Document | HTMLFormElement) {
+    const inputs = [...root.querySelectorAll('input')].filter(usable);
+    const password = inputs.find(i => i.type === 'password' && i.autocomplete !== 'new-password');
+    const username = inputs.find(i => i.autocomplete === 'username' || i.type === 'email') ??
+      (password && inputs.slice(0, inputs.indexOf(password)).reverse().find(i => i.type === 'text'));
+    return { username, password };
+  }
+  document.addEventListener('submit', e => {
+    if (!e.isTrusted || !(e.target instanceof HTMLFormElement) || !navigator.userActivation.hasBeenActive) return;
+    const { username, password } = fields(e.target);
+    if (password?.value) ipcRenderer.send('nyx:save-login', location.origin, username?.value || '', password.value);
+  }, true);
+  ipcRenderer.on('nyx:fill', (_, login) => {
+    if (login.origin !== location.origin || document.visibilityState !== 'visible') return;
+    const target = [...document.forms].find(form => fields(form).password);
+    const { username, password } = fields(target || document);
+    function fill(input: HTMLInputElement, value: string) {
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    if (username && login.username && /^(text|email|tel)$/.test(username.type)) fill(username, login.username);
+    if (password && password.type === 'password' && password.isConnected && usable(password)) fill(password, login.password);
+  });
 }

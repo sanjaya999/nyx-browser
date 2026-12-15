@@ -8,10 +8,12 @@ export function isMode(value: unknown): value is Mode {
 }
 
 export class Storage {
+  logins: { origin: string; username: string; secret: string }[] = [];
   bookmarks: Entry[] = [];
   history: Entry[] = [];
   modes: Record<string, Mode> = {};
   settings = {
+    suggestions: true, rememberHistory: true, autofill: true,
     keepAlive: true,
     closeToTrayWhilePlaying: process.platform === 'win32',
     memorySaver: true,
@@ -29,6 +31,8 @@ export class Storage {
       const entries = (items: unknown): Entry[] => Array.isArray(items)
         ? items.filter(e => typeof e?.title === 'string' && typeof e.url === 'string' && /^https?:\/\//.test(e.url))
         : [];
+      if (Array.isArray(data.logins)) this.logins = data.logins.filter((l: any) =>
+        typeof l?.origin === 'string' && typeof l.username === 'string' && typeof l.secret === 'string');
       this.bookmarks = entries(data.bookmarks);
       this.history = entries(data.history).slice(0, HISTORY_LIMIT);
       if (data.modes && typeof data.modes === 'object') {
@@ -36,7 +40,7 @@ export class Storage {
           if (isMode(mode)) this.modes[host] = mode;
         }
       }
-      for (const key of ['keepAlive', 'closeToTrayWhilePlaying', 'memorySaver'] as const) {
+      for (const key of ['suggestions', 'rememberHistory', 'autofill', 'keepAlive', 'closeToTrayWhilePlaying', 'memorySaver'] as const) {
         if (typeof data.settings?.[key] === 'boolean') this.settings[key] = data.settings[key];
       }
       if (data.settings?.engine === 'Google') this.settings.engine = 'Google';
@@ -50,8 +54,28 @@ export class Storage {
   }
 
   recordVisit(entry: Entry) {
+    if (!this.settings.rememberHistory || !this.file) return;
+    try {
+      const url = new URL(entry.url);
+      if (!/^https?:$/.test(url.protocol) || url.username || url.password) return;
+    } catch { return; }
+    this.history = this.history.filter(e => e.url !== entry.url);
     this.history.unshift(entry);
     this.save();
+  }
+
+  suggest(input: string) {
+    if (!this.settings.suggestions || !this.file) return [];
+    const term = input.trim().toLowerCase();
+    const matches = new Map<string, Entry>();
+    for (const item of [...this.history, ...this.bookmarks]) {
+      if (matches.has(item.url)) continue;
+      let decoded = item.url;
+      try { decoded = decodeURIComponent(item.url.replace(/\+/g, ' ')); } catch { /* Keep raw URL. */ }
+      if ([item.title, item.url, decoded].some(v => v.toLowerCase().includes(term))) matches.set(item.url, item);
+      if (matches.size === 5) break;
+    }
+    return [...matches.values()];
   }
 
   save() {
@@ -59,7 +83,7 @@ export class Storage {
     if (!this.file) return;
     const { bookmarks, history, modes, settings } = this;
     const tmp = this.file + '.tmp';
-    writeFileSync(tmp, JSON.stringify({ bookmarks, history, modes, settings }), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ bookmarks, history, modes, settings, logins: this.logins }), { mode: 0o600 });
     renameSync(tmp, this.file);
   }
 }

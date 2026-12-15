@@ -1,9 +1,37 @@
-import { ipcMain } from 'electron';
+import { loginOrigin, readLogin, saveLogin, vaultAvailable } from './logins';
+import { dialog, ipcMain } from 'electron';
 import type { Browser } from './browser-window';
 import { isMode } from './storage';
 import { hostname } from './url';
 
 export function installIPC(windows: Set<Browser>) {
+  const prompting = new WeakSet<Browser>();
+  ipcMain.on('nyx:save-login', async (event, origin, username, password) => {
+    const b = [...windows].find(w => w.tabs.current?.wcId === event.sender.id);
+    if (!b || b.incognito || prompting.has(b) || !b.tabs.profile.settings.autofill ||
+        !origin || event.senderFrame !== event.sender.mainFrame || loginOrigin(event.sender.getURL()) !== origin ||
+        typeof username !== 'string' || username.length > 256 || typeof password !== 'string' ||
+        !password || password.length > 4096 || !vaultAvailable()) return;
+    const profile = b.tabs.profile;
+    prompting.add(b);
+    try {
+      const existing = readLogin(profile, origin, username);
+      if (existing?.password === password) return;
+      const action = existing ? 'Update' : 'Save';
+      const { response } = await dialog.showMessageBox(b.win, {
+        message: action + ' password for ' + origin + '?',
+        detail: username.replace(/[\r\n]/g, ' ') || 'No username',
+        buttons: [action, 'Not now'], cancelId: 1, defaultId: 1,
+      });
+      if (response === 0 && profile.settings.autofill) {
+        saveLogin(profile, origin, username, password);
+        b.refresh();
+      }
+    } catch {
+      if (!b.win.isDestroyed()) dialog.showErrorBox('Nyx passwords', 'Could not access your system key store.');
+    } finally { prompting.delete(b); }
+  });
+
   ipcMain.on('nyx:media-state', (event, state) => {
     const wcId = event.sender.id;
     const browser = [...windows].find(b => b.tabs.hasWebContents(wcId));
@@ -22,6 +50,34 @@ export function installIPC(windows: Set<Browser>) {
     const url = t.current.url;
     const validId = Number.isSafeInteger(arg) && arg > 0;
     switch (action) {
+      case 'devtools': t.panel = null; t.wc.toggleDevTools(); break;
+      case 'suggest': {
+        const items = !browser.incognito && typeof arg === 'string' && arg.length <= 4096 ? p.suggest(arg) : [];
+        t.suggestionCount = items.length;
+        t.layout();
+        event.reply('nyx:suggestions', items);
+        return;
+      }
+      case 'suggestions': case 'rememberHistory': case 'autofill':
+        if (typeof arg !== 'boolean' || browser.incognito) return;
+        p.settings[action] = arg;
+        p.save();
+        if (action === 'autofill') t.wc.reload();
+        break;
+      case 'fill': case 'forget': {
+        if (browser.incognito || !arg || arg !== loginOrigin(url) || arg !== loginOrigin(t.wc.getURL()) ||
+            typeof forward !== 'string' || t.current.error) return;
+        if (action === 'forget') {
+          p.logins = p.logins.filter(l => l.origin !== arg || l.username !== forward);
+          p.save();
+        } else if (p.settings.autofill) {
+          try {
+            const login = readLogin(p, arg, forward);
+            if (login) { t.wc.mainFrame.send('nyx:fill', login); t.panel = null; }
+          } catch { dialog.showErrorBox('Nyx passwords', 'Could not unlock this login.'); }
+        }
+        break;
+      }
       case 'ready': t.focusAddress(); browser.refreshMemory(); break;
       case 'new': t.create(); break;
       case 'private': browser.openPrivate(); break;
@@ -30,7 +86,11 @@ export function installIPC(windows: Set<Browser>) {
       case 'mute': if (validId) t.mute(arg); break;
       case 'reopen': t.reopen(); break;
       case 'navigate':
-        if (typeof arg === 'string' && arg.length <= 32768) { t.navigate(arg); t.wc.focus(); }
+        if (typeof arg === 'string' && arg.length <= 32768) {
+          t.navigate(arg);
+          if (!browser.incognito && arg.trim()) p.recordVisit({ url: t.current.url, title: arg.trim() });
+          t.wc.focus();
+        }
         break;
       case 'back': if (t.wc.navigationHistory.canGoBack()) t.wc.navigationHistory.goBack(); break;
       case 'forward': if (t.wc.navigationHistory.canGoForward()) t.wc.navigationHistory.goForward(); break;
@@ -48,7 +108,7 @@ export function installIPC(windows: Set<Browser>) {
       case 'remove': p.bookmarks = p.bookmarks.filter(e => e.url !== arg); p.save(); break;
       case 'clear': p.history = []; p.save(); break;
       case 'panel':
-        if (arg === null || ['shields', 'bookmarks', 'history', 'downloads'].includes(arg)) t.panel = arg;
+        if (arg === null || ['menu', 'passwords', 'settings', 'shields', 'bookmarks', 'history', 'downloads'].includes(arg)) t.panel = arg;
         break;
       case 'mode':
         if (!isMode(arg) || !/^https?:/.test(url)) return;
