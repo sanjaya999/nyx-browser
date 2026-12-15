@@ -7,7 +7,12 @@ export function isMode(value: unknown): value is Mode {
   return value === 'strict' || value === 'standard' || value === 'off';
 }
 
+export interface SavedExtension {
+  id: string; directory: string; digest: string; key: string; name: string; version: string; enabled: boolean;
+}
+
 export class Storage {
+  extensions: SavedExtension[] = [];
   logins: { origin: string; username: string; secret: string }[] = [];
   bookmarks: Entry[] = [];
   history: Entry[] = [];
@@ -33,6 +38,9 @@ export class Storage {
         : [];
       if (Array.isArray(data.logins)) this.logins = data.logins.filter((l: any) =>
         typeof l?.origin === 'string' && typeof l.username === 'string' && typeof l.secret === 'string');
+      if (Array.isArray(data.extensions)) this.extensions = data.extensions.filter((e: SavedExtension) =>
+        e && typeof e.enabled === 'boolean' && [e.id, e.directory, e.digest, e.key, e.name, e.version]
+          .every(field => typeof field === 'string') && /^[a-p]{32}$/.test(e.id) && /^[a-f0-9]{64}$/.test(e.digest));
       this.bookmarks = entries(data.bookmarks);
       this.history = entries(data.history).slice(0, HISTORY_LIMIT);
       if (data.modes && typeof data.modes === 'object') {
@@ -83,7 +91,7 @@ export class Storage {
     if (!this.file) return;
     const { bookmarks, history, modes, settings } = this;
     const tmp = this.file + '.tmp';
-    writeFileSync(tmp, JSON.stringify({ bookmarks, history, modes, settings, logins: this.logins }), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ bookmarks, history, modes, settings, logins: this.logins, extensions: this.extensions }), { mode: 0o600 });
     renameSync(tmp, this.file);
   }
 }

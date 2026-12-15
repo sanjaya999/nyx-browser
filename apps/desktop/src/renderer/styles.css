@@ -190,3 +190,7 @@ body:has(#finder:not([hidden])) main { height: calc(100vh - var(--chrome-h) - 40
 #suggestions button, #items > button { width: 100%; height: 36px; justify-content: start; gap: 14px; padding: 0 14px }
 #suggestions strong { max-width: 45%; font-weight: 500 }
 #items hr { border: 0; border-top: 1px solid var(--line) }
+
+.extension-card strong, .extension-card small { display: block; margin-bottom: 5px }
+.extension-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 12px }
+.extension-actions button { background: var(--hover); color: #c9cfff }

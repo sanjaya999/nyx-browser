@@ -195,11 +195,46 @@
       const run = (action: 'new' | 'private' | 'reopen') => () => { send('panel', null); send(action); };
       items.append(button('New tab', run('new')), button('New private window', run('private')),
         button('Reopen closed tab', run('reopen')), node('hr'),
+        button('Extensions', open('extensions')),
         button('Passwords & autofill', open('passwords')), button('Bookmarks', open('bookmarks')),
         button('History', open('history')), button('Downloads', open('downloads')),
         button('Find in page', () => { send('panel', null); send('find', true); }), node('hr'),
         button('Shields', open('shields')), button('Settings', open('settings')),
         button('Developer tools · F12', () => send('devtools')));
+      return;
+    }
+    if (panel === 'extensions') {
+      const manager = state.extensions;
+      if (!manager) { items.append(node('p', 'Extensions are unavailable in private windows.')); return; }
+      const control = (label: string, action: ExtensionAction, id = '') => {
+        const b = button(label, () => {
+          if (action !== 'remove' || confirm('Remove this extension from Nyx? Its folder will stay on disk.'))
+            send('extension', action, id);
+        });
+        b.disabled = manager.busy;
+        return b;
+      };
+      const install = control('Load unpacked extension', 'install');
+      install.className = 'action-btn';
+      items.append(install, node('p', 'Choose a trusted folder containing manifest.json. Keep it in place. Some Chrome APIs are unsupported.'));
+      if (manager.busy || manager.notice) {
+        const info = node('p', manager.busy ? 'Working…' : manager.notice);
+        info.setAttribute('role', 'status');
+        items.append(info);
+      }
+      if (!manager.entries.length) items.append(node('p', 'No extensions installed.'));
+      for (const e of manager.entries) {
+        const card = node('div', '', 'memory-card extension-card');
+        const actions = node('div', '', 'extension-actions');
+        card.append(node('strong', e.name), node('small', e.version + (e.enabled ? ' · Enabled' : ' · Disabled')));
+        if (e.error) card.append(node('p', e.error));
+        if (e.popup) actions.append(control('Open', 'popup', e.id));
+        if (e.options) actions.append(control('Options', 'options', e.id));
+        actions.append(e.enabled ? control('Disable', 'disable', e.id) : control('Enable', 'enable', e.id),
+          control('Remove', 'remove', e.id));
+        card.append(actions);
+        items.append(card);
+      }
       return;
     }
     if (panel === 'passwords') {
@@ -223,7 +258,7 @@
     }
     if (panel === 'shields' || panel === 'settings') {
       if (panel === 'settings') {
-        items.append(node('h3', 'Security'),
+        items.append(button('Extensions', () => send('panel', 'extensions')), node('h3', 'Security'),
           node('p', 'Nyx requires sandboxed renderers, isolates site processes and blocks insecure connections outside loopback. These protections stay on when Shields is off.'));
       }
       if (panel === 'settings' && !state.private) {

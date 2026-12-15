@@ -58,6 +58,14 @@ For uploads, tap the website’s file picker button to choose a file from your d
 
 Tabs share the title bar with the window controls. The toolbar includes a rounded address bar and a progress indicator. Open the side drawer to change your search engine.
 
+### Chromium extensions on desktop (staging)
+
+Open **⋮ → Extensions → Load unpacked extension** on Linux or Windows. Select the folder containing `manifest.json`, review the permissions and site access, then choose **Load extension**. Reload existing tabs after enabling or disabling an extension. The panel also shows **Open** and **Options** when the extension supplies those pages.
+
+Only select a trusted local folder. Nyx runs the code directly from that folder. Changing the manifest requires another review, but changes to other files can take effect without a new prompt. Removing an extension leaves its source files on disk. Extensions stay out of private windows.
+
+Nyx uses [Electron’s Chromium extension support](https://www.electronjs.org/docs/latest/api/extensions). Some Chrome APIs are unavailable. Direct Chrome Web Store installs, packed `.crx` files, automatic updates and Android extensions are unsupported.
+
 ## Development
 
 Nyx uses Electron and TypeScript on desktop and Kotlin with Android System WebView on Android. Both use filter data from the shared blocking package.

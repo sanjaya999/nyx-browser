@@ -48,6 +48,7 @@ vi.mock('electron', async () => {
     setBounds = vi.fn();
   }
   const ses = Object.assign(new EventEmitter(), {
+    isPersistent: () => true,
     protocol: { handle: vi.fn(), unhandle: vi.fn() },
     setDevicePermissionHandler: vi.fn(), setDisplayMediaRequestHandler: vi.fn(),
     setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(),

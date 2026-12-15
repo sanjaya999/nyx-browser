@@ -62,6 +62,11 @@ export function installIPC(windows: Set<Browser>) {
     const url = t.current.url;
     const validId = Number.isSafeInteger(arg) && arg > 0;
     switch (action) {
+      case 'extension':
+        if (!browser.incognito && t.panel === 'extensions' && typeof forward === 'string') {
+          void browser.extensions?.run(arg, forward);
+        }
+        return;
       case 'devtools': t.panel = null; t.wc.toggleDevTools(); break;
       case 'suggest': {
         const items = !browser.incognito && typeof arg === 'string' && arg.length <= 4096 ? p.suggest(arg) : [];
@@ -120,7 +125,7 @@ export function installIPC(windows: Set<Browser>) {
       case 'remove': p.bookmarks = p.bookmarks.filter(e => e.url !== arg); p.save(); break;
       case 'clear': p.history = []; p.save(); break;
       case 'panel':
-        if (arg === null || ['menu', 'passwords', 'settings', 'shields', 'bookmarks', 'history', 'downloads'].includes(arg)) t.panel = arg;
+        if (arg === null || ['menu', 'extensions', 'passwords', 'settings', 'shields', 'bookmarks', 'history', 'downloads'].includes(arg)) t.panel = arg;
         break;
       case 'mode':
         if (!isMode(arg) || !/^https?:/.test(url)) return;

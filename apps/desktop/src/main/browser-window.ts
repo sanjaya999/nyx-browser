@@ -2,6 +2,7 @@ import { app, BrowserWindow, session, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { pageFailure } from './page-failure';
+import { ExtensionManager } from './extensions';
 import { Downloads } from './downloads';
 import { attributeMemory, pressurePolicy, systemFreeMB } from './memory-manager';
 import { loginOrigin, vaultAvailable } from './logins';
@@ -21,6 +22,7 @@ export class Browser {
     webPreferences: { preload: join(__dirname, '../preload/chrome.js'), sandbox: true,
       contextIsolation: true, nodeIntegration: false, partition: 'nyx-shell-' + randomUUID() },
   });
+  readonly extensions?: ExtensionManager;
   readonly tabs: TabManager;
   readonly downloads: Downloads;
   readonly tray: PlaybackTray;
@@ -51,6 +53,10 @@ export class Browser {
     this.tabs = new TabManager(win, ses, profile, shields, this.refresh, this.shortcuts);
     this.tray = new PlaybackTray(this.tabs);
     this.downloads = new Downloads(ses, this.refresh);
+    if (!incognito) {
+      this.extensions = new ExtensionManager(ses, profile, win, this.refresh);
+      void this.extensions.restore();
+    }
     this.shortcuts(win.webContents);
     this.tabs.memory.start(() => {
       const policy = pressurePolicy(systemFreeMB());
@@ -123,6 +129,7 @@ export class Browser {
     const p = t.profile;
     const loginSite = this.incognito || t.current.error ? '' : loginOrigin(t.current.url);
     const state: BrowserState = {
+      extensions: t.panel === 'extensions' ? this.extensions?.state() : undefined,
       suggestions: p.settings.suggestions, rememberHistory: p.settings.rememberHistory, autofill: p.settings.autofill,
       failure: t.current.error ? pageFailure(t.current.error) : undefined,
       loginSite, vault: !this.incognito && t.panel === 'passwords' && vaultAvailable(),
