@@ -17,13 +17,13 @@
 
 ## Download
 
-[Nyx v0.2.1](https://github.com/sanjaya999/nyx-browser/releases/tag/v0.2.1) brings the **Eclipse** icon to all three platforms, including adaptive and monochrome launcher icons on Android.
+[Nyx v0.3.0](https://github.com/sanjaya999/nyx-browser/releases/tag/v0.3.0) adds unpacked Chromium extensions, update checks and more keyboard shortcuts on Linux and Windows.
 
-| Platform | Download v0.2.1 |
+| Platform | Download v0.3.0 |
 | --- | --- |
-| Android 8.0+ | [Signed APK](https://github.com/sanjaya999/nyx-browser/releases/download/v0.2.1/nyx-browser-0.2.1.apk) |
-| Linux x86-64 | [AppImage](https://github.com/sanjaya999/nyx-browser/releases/download/v0.2.1/nyx-browser-0.2.1-x86_64.AppImage) · [Debian / Ubuntu package](https://github.com/sanjaya999/nyx-browser/releases/download/v0.2.1/nyx-browser-0.2.1-amd64.deb) |
-| Windows x64 | [Installer](https://github.com/sanjaya999/nyx-browser/releases/download/v0.2.1/Nyx-Browser-Setup-0.2.1-x64.exe) · [Portable app](https://github.com/sanjaya999/nyx-browser/releases/download/v0.2.1/Nyx-Browser-Portable-0.2.1-x64.exe) |
+| Android 8.0+ | [Signed APK](https://github.com/sanjaya999/nyx-browser/releases/download/v0.3.0/nyx-browser-0.3.0.apk) |
+| Linux x86-64 | [AppImage](https://github.com/sanjaya999/nyx-browser/releases/download/v0.3.0/nyx-browser-0.3.0-x86_64.AppImage) · [Debian / Ubuntu package](https://github.com/sanjaya999/nyx-browser/releases/download/v0.3.0/nyx-browser-0.3.0-amd64.deb) |
+| Windows x64 | [Installer](https://github.com/sanjaya999/nyx-browser/releases/download/v0.3.0/Nyx-Browser-Setup-0.3.0-x64.exe) · [Portable app](https://github.com/sanjaya999/nyx-browser/releases/download/v0.3.0/Nyx-Browser-Portable-0.3.0-x64.exe) |
 
 ## Features
 
@@ -60,7 +60,7 @@ Tabs share the title bar with the window controls. The toolbar includes a rounde
 
 ### Desktop installation and updates
 
-Extensions and the updater start with desktop version **0.3.0**. The older v0.2.1 release needs a one-time manual upgrade. For builds from main, open the latest successful [Linux build](https://github.com/sanjaya999/nyx-browser/actions/workflows/desktop-linux.yml?query=branch%3Amain) or [Windows build](https://github.com/sanjaya999/nyx-browser/actions/workflows/desktop-windows.yml?query=branch%3Amain), download the installer artifact and extract the ZIP.
+If you use v0.2.1 or earlier, [download the new version](#download) and install it manually once. From v0.3.0 onward, open **⋮ → Updates** to check for newer desktop releases.
 
 - **Windows x64** — Run the Setup executable. Keep the portable executable only if you want to replace it manually.
 - **Debian or Ubuntu x64** — Open the `.deb` with your package installer or run `sudo apt install ./nyx-browser-0.3.0-amd64.deb` from its folder.
