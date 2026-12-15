@@ -17,7 +17,11 @@ if (!process.argv.some(arg => /^--allow-file-access-from-files(?:=|$)/.test(arg)
 // are unavailable. Never create a browser window or a page in that configuration.
 if (unsafeSwitches.some(flag => app.commandLine.hasSwitch(flag))) {
   dialog.showErrorBox('Nyx requires sandboxing',
-    'The launcher passed an unsafe Chromium option. On Ubuntu or Debian, install the Nyx .deb package.');
+    process.platform === 'linux' && app.commandLine.hasSwitch('no-sandbox')
+      ? 'Your launcher disabled the sandbox. Remove --no-sandbox from old shortcuts. ' +
+        'If the AppImage still shows this message, your system may restrict user namespaces. ' +
+        'On Ubuntu or Debian, install the Nyx .deb and open Nyx from the applications menu.'
+      : 'The launcher passed an unsafe Chromium option. Remove it and restart Nyx.');
   app.exit(1);
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();

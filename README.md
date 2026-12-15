@@ -64,7 +64,9 @@ If you use v0.2.1 or earlier, [download the new version](#download) and install 
 
 - **Windows x64** — Run the Setup executable. Keep the portable executable only if you want to replace it manually.
 - **Debian or Ubuntu x64** — Open the `.deb` with your package installer or run `sudo apt install ./nyx-browser-0.3.0-amd64.deb` from its folder.
-- **Other Linux x64** — Make the AppImage executable and launch it on a system with Chromium sandbox support.
+- **Other Linux x64** — Right-click the downloaded AppImage, open **Properties → Permissions**, allow execution, then double-click it. The exact wording depends on your file manager.
+
+The v0.3.0 AppImage requires `libfuse.so.2`. New builds bundle the FUSE library and still require access to `/dev/fuse`. If a shortcut points to an old extracted copy, launch the new file directly. Remove `--no-sandbox` from old shortcuts. If your system restricts unprivileged user namespaces, use the Debian package on Ubuntu or Debian and start Nyx from the applications menu. Keep sandboxing enabled.
 
 Open **⋮ → Updates** to check now or turn off automatic checks. Packaged builds check GitHub at startup and daily for newer stable releases. Commits to main alone do not trigger an update. A dot on the menu indicates an available update. Choose **Download update** to save it under Downloads. Nyx checks the file size and SHA-256 digest against GitHub release metadata. This check does not establish a publisher signature.
 

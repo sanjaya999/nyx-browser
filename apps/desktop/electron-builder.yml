@@ -1,6 +1,9 @@
 appId: com.nyx.browser
 productName: Nyx Browser
 electronVersion: 45.7.0
+# Bundle the static AppImage runtime so FUSE 3 desktops do not need libfuse.so.2.
+toolsets:
+  appimage: "1.0.3"
 asar: true
 electronFuses:
   runAsNode: false

@@ -79,6 +79,10 @@ jobs:
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq xvfb imagemagick >/dev/null
           mkdir -p smoke
+          # Exercise the mounted AppImage before installing the .deb or its sandbox helper.
+          image=(apps/desktop/release/*.AppImage)
+          test "${#image[@]}" -eq 1
+          xvfb-run -a -s "-screen 0 1280x800x24" bash .github/scripts/desktop-smoke.sh "${image[0]}" smoke/appimage
           sudo apt-get install -y ./apps/desktop/release/*.deb
           xvfb-run -a -s "-screen 0 1280x800x24" bash .github/scripts/desktop-smoke.sh | tee smoke/result.txt
           tail -30 smoke/app.log
