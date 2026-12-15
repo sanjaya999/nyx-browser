@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.net.URLEncoder
+import java.net.URLDecoder
 
 enum class SearchEngine(val label: String, val homeUrl: String, private val queryPrefix: String) {
     DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com", "https://duckduckgo.com/?q="),
@@ -135,7 +136,8 @@ class BrowserPrefs(context: Context) {
         fun matchingPages(pages: List<SavedPage>, input: String): List<SavedPage> {
             val query = input.trim()
             return pages.asSequence().distinctBy { it.url }.filter {
-                it.title.contains(query, true) || it.url.contains(query, true)
+                it.title.contains(query, true) || it.url.contains(query, true) ||
+                    runCatching { URLDecoder.decode(it.url, "UTF-8").contains(query, true) }.getOrDefault(false)
             }.sortedByDescending { it.time }.take(5).toList()
         }
 
