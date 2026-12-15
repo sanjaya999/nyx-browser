@@ -12,6 +12,9 @@ import com.nyx.browser.adblock.ShieldsStore
 import com.nyx.browser.adblock.UrlCleaner
 import com.nyx.browser.browser.InjectableScripts
 import com.nyx.browser.browser.NyxServiceWorkerClient
+import com.nyx.browser.passwords.KeystoreCipher
+import com.nyx.browser.passwords.PasswordStore
+import com.nyx.browser.passwords.SharedPrefsStorage
 import com.nyx.browser.ui.BrowserPrefs
 import com.nyx.browser.ui.TabManager
 
@@ -30,6 +33,8 @@ class NyxApplication : Application() {
     lateinit var tabManager: TabManager
         private set
     lateinit var browserPrefs: BrowserPrefs
+        private set
+    lateinit var passwordStore: PasswordStore
         private set
 
     override fun onCreate() {
@@ -56,6 +61,7 @@ class NyxApplication : Application() {
         }, "nyx-ruleset-loader").apply { priority = Thread.NORM_PRIORITY + 1 }.start()
         injectableScripts = InjectableScripts(this)
         browserPrefs = BrowserPrefs(this)
+        passwordStore = PasswordStore(SharedPrefsStorage(this), KeystoreCipher())
         TabManager.searchEngine = browserPrefs.searchEngine
 
         tabManager = TabManager(
@@ -65,7 +71,8 @@ class NyxApplication : Application() {
             urlCleaner = urlCleaner,
             httpsFirstController = httpsFirstController,
             injectableScripts = injectableScripts,
-            browserPrefs = browserPrefs
+            browserPrefs = browserPrefs,
+            passwordStore = passwordStore
         )
 
         val swClient = NyxServiceWorkerClient(

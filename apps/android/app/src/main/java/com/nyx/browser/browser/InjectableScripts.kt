@@ -20,6 +20,9 @@ class InjectableScripts(context: Context) {
         cosmeticHelperScript
     ).filter { it.isNotBlank() }
 
+    /** Built-in password manager (page side); installed only with a message bridge. */
+    val passwordsScript: String = readAsset(context, "browser/nyx-passwords.js")
+
     val supportsDocumentStart: Boolean
         get() = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
 

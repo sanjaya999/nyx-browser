@@ -20,6 +20,22 @@ read -r W H < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -n1 | tr 'x'
 adb shell input tap $((W * 88 / 100)) $((H * 945 / 1000)); sleep 2
 adb exec-out screencap -p > smoke/menu.png
 adb shell input keyevent KEYCODE_BACK; sleep 1
+# ---- Built-in password manager end-to-end -------------------------------------
+LOGIN=https://the-internet.herokuapp.com/login
+open_url() { adb shell am start -W -n com.nyx.browser/.ui.MainActivity -a android.intent.action.VIEW -d "$1" >/dev/null; }
+open_url "$LOGIN"; sleep 12
+python3 .github/scripts/ui_tap.py id=username && adb shell input text "nyxtester"
+python3 .github/scripts/ui_tap.py id=password && adb shell input text "Nyx-Test-Pass-42"
+adb shell input keyevent KEYCODE_ENTER; sleep 6
+adb exec-out screencap -p > smoke/password-save-prompt.png
+if python3 .github/scripts/ui_tap.py text=Save; then echo "PASSWORD_SAVE_PROMPT=ok"; else echo "::warning::Save-password prompt not found"; fi
+sleep 2
+open_url "$LOGIN"; sleep 12
+adb exec-out screencap -p > smoke/password-fill-offer.png
+if python3 .github/scripts/ui_tap.py text=Fill; then echo "PASSWORD_FILL_OFFER=ok"; else echo "::warning::Fill offer not found"; fi
+sleep 3
+adb exec-out screencap -p > smoke/password-filled.png
+
 adb logcat -d > smoke/logcat.txt || true
 adb shell dumpsys meminfo com.nyx.browser > smoke/meminfo.txt || true
 grep -E "TOTAL PSS|TOTAL RSS|Native Heap|Dalvik Heap" smoke/meminfo.txt | head -8 || true

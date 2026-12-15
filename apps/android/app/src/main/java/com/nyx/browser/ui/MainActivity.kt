@@ -1,6 +1,14 @@
 package com.nyx.browser.ui
 
 import android.Manifest
+import android.app.KeyguardManager
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.os.PersistableBundle
+import com.google.android.material.snackbar.Snackbar
+import com.nyx.browser.passwords.Login
+import com.nyx.browser.passwords.StoredLogin
 import android.app.DownloadManager
 import android.net.Uri
 import android.provider.Settings
@@ -35,7 +43,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var app: NyxApplication
@@ -71,6 +79,7 @@ class MainActivity : AppCompatActivity() {
         setupBackNavigation()
         setupFullscreenCallbacks()
         setupFileChooser()
+        app.tabManager.passwordUi = this
         requestNotificationPermissionIfNeeded()
 
         app.tabManager.ensureAtLeastOneTab()
@@ -106,6 +115,8 @@ class MainActivity : AppCompatActivity() {
         app.tabManager.onFullscreenEnter = null
         app.tabManager.onFullscreenExit = null
         app.tabManager.fileChooserHandler = null
+        if (app.tabManager.passwordUi === this) app.tabManager.passwordUi = null
+        fillSnackbar?.dismiss()
         pendingFileCallback?.onReceiveValue(null)
         pendingFileCallback = null
         detachCurrentWebView()
@@ -265,7 +276,7 @@ class MainActivity : AppCompatActivity() {
                 MENU_HISTORY -> showSavedPages(bookmarks = false)
                 MENU_DOWNLOADS -> openDownloads()
                 MENU_SEARCH -> chooseSearchEngine()
-                MENU_PASSWORDS -> showPasswordsInfo()
+                MENU_PASSWORDS -> showPasswordManager()
                 MENU_SHIELDS -> openShieldsSheet()
             }
             true
@@ -328,6 +339,134 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton(R.string.close, null)
             .show()
+    }
+
+    // ---- Built-in password manager -------------------------------------------------
+
+    private var fillSnackbar: Snackbar? = null
+    private var pendingReveal: (() -> Unit)? = null
+    private val confirmCredentialLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) pendingReveal?.invoke()
+        pendingReveal = null
+    }
+
+    private fun hostOf(origin: String): String = Uri.parse(origin).host ?: origin
+
+    override fun offerSave(tabId: String, origin: String, username: String, password: String, isUpdate: Boolean) {
+        if (!app.tabManager.isActiveTab(tabId) || isFinishing) return
+        val who = username.ifBlank { getString(R.string.password_no_username) }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(if (isUpdate) R.string.password_update_title else R.string.password_save_title)
+            .setMessage(getString(R.string.password_save_message, who, hostOf(origin)))
+            .setPositiveButton(if (isUpdate) R.string.password_update else R.string.password_save) { _, _ ->
+                app.passwordStore.save(origin, username, password)
+                toast(R.string.password_saved)
+            }
+            .setNeutralButton(R.string.password_never) { _, _ -> app.passwordStore.neverSaveFor(origin) }
+            .setNegativeButton(R.string.password_not_now, null)
+            .show()
+    }
+
+    override fun offerFill(tabId: String, origin: String, logins: List<Login>, fill: (Login) -> Unit) {
+        if (!app.tabManager.isActiveTab(tabId) || isFinishing) return
+        fillSnackbar?.dismiss()
+        val label = if (logins.size == 1) {
+            getString(R.string.password_fill_one, logins[0].username.ifBlank { hostOf(origin) })
+        } else {
+            getString(R.string.password_fill_many, logins.size)
+        }
+        fillSnackbar = Snackbar.make(binding.root, label, 10_000)
+            .setAnchorView(binding.bottomBar)
+            .setAction(R.string.password_fill) {
+                if (logins.size == 1) {
+                    fill(logins[0])
+                } else {
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle(hostOf(origin))
+                        .setItems(logins.map { it.username.ifBlank { getString(R.string.password_no_username) } }.toTypedArray()) { _, which ->
+                            fill(logins[which])
+                        }
+                        .setNegativeButton(R.string.close, null)
+                        .show()
+                }
+            }
+            .also { it.show() }
+    }
+
+    private fun showPasswordManager() {
+        val store = app.passwordStore
+        val entries = store.allEntries()
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.passwords_title)
+            .setNeutralButton(R.string.passwords_android_autofill) { _, _ -> showPasswordsInfo() }
+            .setNegativeButton(R.string.close, null)
+        if (entries.isEmpty()) {
+            builder.setMessage(R.string.passwords_empty).show()
+            return
+        }
+        val labels = entries.map { e -> "${hostOf(e.origin)}\n${e.username.ifBlank { getString(R.string.password_no_username) }}" }
+        builder.setItems(labels.toTypedArray()) { _, which -> showLoginActions(entries[which]) }.show()
+    }
+
+    private fun showLoginActions(entry: StoredLogin) {
+        val actions = arrayOf(
+            getString(R.string.password_show),
+            getString(R.string.password_copy),
+            getString(R.string.delete)
+        )
+        MaterialAlertDialogBuilder(this)
+            .setTitle(hostOf(entry.origin))
+            .setItems(actions) { _, which ->
+                when (which) {
+                    0 -> withDeviceUnlock {
+                        MaterialAlertDialogBuilder(this)
+                            .setTitle(entry.username.ifBlank { hostOf(entry.origin) })
+                            .setMessage(app.passwordStore.reveal(entry) ?: getString(R.string.password_unreadable))
+                            .setPositiveButton(R.string.close, null)
+                            .show()
+                    }
+                    1 -> withDeviceUnlock {
+                        val secret = app.passwordStore.reveal(entry) ?: return@withDeviceUnlock
+                        val clip = ClipData.newPlainText("password", secret)
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            clip.description.extras = PersistableBundle().apply {
+                                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                            }
+                        }
+                        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
+                        toast(R.string.password_copied)
+                    }
+                    2 -> MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.password_delete_title)
+                        .setMessage(getString(R.string.password_save_message, entry.username, hostOf(entry.origin)))
+                        .setPositiveButton(R.string.delete) { _, _ ->
+                            app.passwordStore.delete(entry.origin, entry.username)
+                            showPasswordManager()
+                        }
+                        .setNegativeButton(R.string.close, null)
+                        .show()
+                }
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    /** Ask for the phone's PIN / pattern / fingerprint before showing or copying a password. */
+    @Suppress("DEPRECATION")
+    private fun withDeviceUnlock(action: () -> Unit) {
+        val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        if (!keyguard.isDeviceSecure) {
+            action()
+            return
+        }
+        val intent = keyguard.createConfirmDeviceCredentialIntent(
+            getString(R.string.passwords_title),
+            getString(R.string.password_unlock_reason)
+        ) ?: run { action(); return }
+        pendingReveal = action
+        confirmCredentialLauncher.launch(intent)
     }
 
     private fun showPasswordsInfo() {

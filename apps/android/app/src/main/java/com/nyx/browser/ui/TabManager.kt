@@ -8,6 +8,10 @@ import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.widget.Toast
 import com.nyx.browser.R
+import com.nyx.browser.passwords.Login
+import com.nyx.browser.passwords.PasswordStore
+import com.nyx.browser.passwords.SaveDecision
+import org.json.JSONObject
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
@@ -72,8 +76,17 @@ class TabManager(
     private val httpsFirstController: HttpsFirstController,
     private val injectableScripts: InjectableScripts,
     val maxLiveWebViews: Int = resolveDeviceMaxLiveWebViews(appContext),
-    private val browserPrefs: BrowserPrefs? = null
+    private val browserPrefs: BrowserPrefs? = null,
+    private val passwordStore: PasswordStore? = null
 ) {
+    /** UI hooks for the built-in password manager (implemented by MainActivity). */
+    interface PasswordUi {
+        fun offerSave(tabId: String, origin: String, username: String, password: String, isUpdate: Boolean)
+        fun offerFill(tabId: String, origin: String, logins: List<Login>, fill: (Login) -> Unit)
+    }
+
+    var passwordUi: PasswordUi? = null
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val tabs = mutableListOf<BrowserTab>()
     private var activeTabId: String? = null
@@ -341,6 +354,7 @@ class TabManager(
 
         injectableScripts.installOnWebView(webView)
         installMediaBridge(tabId, webView)
+        installPasswordBridge(tab, webView)
 
         webView.webViewClient = NyxWebViewClient(
             tabId = tabId,
@@ -503,6 +517,63 @@ class TabManager(
             )
         }
     }
+
+    /**
+     * Built-in password manager bridge. Messages are trusted only when they come from
+     * the main frame of the tab's current https origin; credentials are posted back
+     * only to that frame, and only after the user taps "Fill".
+     */
+    private fun installPasswordBridge(tab: BrowserTab, webView: NyxWebView) {
+        val store = passwordStore ?: return
+        val script = injectableScripts.passwordsScript
+        if (script.isBlank() ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+        ) return
+
+        WebViewCompat.addWebMessageListener(webView, "nyxPasswords", setOf("*")) { _, message, sourceOrigin, isMainFrame, reply ->
+            if (!isMainFrame) return@addWebMessageListener
+            val origin = PasswordStore.originOf(sourceOrigin.toString()) ?: return@addWebMessageListener
+            if (origin != PasswordStore.originOf(tab.url)) return@addWebMessageListener
+            val msg = try {
+                JSONObject(message.data ?: return@addWebMessageListener)
+            } catch (_: Exception) {
+                return@addWebMessageListener
+            }
+            when (msg.optString("type")) {
+                "submit" -> {
+                    val username = msg.optString("username").take(256)
+                    val password = msg.optString("password")
+                    if (password.isEmpty() || password.length > 512) return@addWebMessageListener
+                    when (store.decide(origin, username, password)) {
+                        SaveDecision.NEW -> passwordUi?.offerSave(tab.id, origin, username, password, isUpdate = false)
+                        SaveDecision.UPDATE -> passwordUi?.offerSave(tab.id, origin, username, password, isUpdate = true)
+                        else -> Unit
+                    }
+                }
+                "login-form" -> {
+                    if (!store.hasLoginsFor(origin)) return@addWebMessageListener
+                    val logins = store.loginsFor(origin)
+                    if (logins.isEmpty()) return@addWebMessageListener
+                    passwordUi?.offerFill(tab.id, origin, logins) { login ->
+                        // Re-check: the tab may have navigated away since the offer.
+                        if (PasswordStore.originOf(tab.url) == origin) {
+                            reply.postMessage(
+                                JSONObject()
+                                    .put("type", "fill")
+                                    .put("username", login.username)
+                                    .put("password", login.password)
+                                    .toString()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        WebViewCompat.addDocumentStartJavaScript(webView, script, setOf("*"))
+    }
+
+    fun isActiveTab(tabId: String): Boolean = activeTabId == tabId
 
     private fun installMediaBridge(tabId: String, webView: NyxWebView) {
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
