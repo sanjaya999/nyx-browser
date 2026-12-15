@@ -5,8 +5,10 @@ import {
 } from './memory-manager';
 import type { Storage } from './storage';
 import type { NyxBlockingContext } from './shields';
-import { webURL, transport } from './security';
+import { isSafeViewSourceURL, webURL, transport } from './security';
 import { parseAddress, HOME } from './url';
+import { installContextMenu, type ContextMenuOptions } from './context-menu';
+import { DockedDevTools, dockedDevToolsWidth } from './devtools';
 
 interface Tab {
   id: number;
@@ -25,29 +27,60 @@ interface Tab {
 
 
 /** Height of the tab strip (40, = titleBarOverlay height) plus the toolbar (46). Keep in sync with styles.css. */
-const CHROME_HEIGHT = 86;
+export const CHROME_HEIGHT = 86;
+
+function internalExtensionURL(input: string): string | undefined {
+  try {
+    const url = new URL(input);
+    if (url.protocol === 'chrome-extension:' && /^[a-p]{32}$/.test(url.hostname) && !url.username && !url.password) return input;
+  } catch { /* Not an extension URL. */ }
+}
+
+export interface TabExtensionUpdates {
+  url?: string;
+  title?: string;
+  status?: 'loading' | 'complete';
+  favIconUrl?: string;
+}
+
+export interface TabExtensionEvents {
+  activated(tabId: number): void;
+  updated(tabId: number, changeInfo: TabExtensionUpdates): void;
+  removed(tabId: number, isWindowClosing: boolean): void;
+}
 
 export class TabManager {
   readonly tabs = new Map<number, Tab>();
   readonly media = new MediaHub(powerSaveBlocker, () => this.changed());
   readonly memory = new MemoryManager();
+  readonly devtools: DockedDevTools;
   active = 0;
   panel: Panel | null = null;
   suggestionCount = 0;
   find = false;
   matches = '';
+  extensionEvents?: TabExtensionEvents;
   private closed: string[] = [];
   private wcToTab = new Map<number, number>();
   private nextId = 1;
   private lastCacheTrimAt = -Infinity;
   private critical = false;
   private trimming?: Promise<void>;
+  private disposed = false;
+  private fullscreenTabId: number | null = null;
 
   constructor(readonly win: BrowserWindow, private ses: Session, readonly profile: Storage,
     private shields: NyxBlockingContext, private changed: () => void,
-    private shortcuts: (wc: WebContents) => void) {
+    private shortcuts: (wc: WebContents) => void, private openPrivate?: (url?: string) => void) {
+    this.devtools = new DockedDevTools(win, () => {
+      if (!this.disposed && !this.win.isDestroyed()) this.layout();
+    });
     win.on('resize', () => this.layout());
+    win.on('enter-full-screen', () => this.layout());
+    win.on('leave-full-screen', () => this.layout());
   }
+
+  get isHtmlFullscreen() { return this.fullscreenTabId === this.active; }
 
   get current() { return this.tabs.get(this.active)!; }
   get wc() {
@@ -89,13 +122,46 @@ export class TabManager {
   }
 
   layout() {
+    if (this.win.isDestroyed()) return;
     const { width, height } = this.win.getContentBounds();
+    if (this.fullscreenTabId === this.active) {
+      const fullWidth = Math.max(1, width);
+      const fullHeight = Math.max(1, height);
+      for (const [id, { view, error }] of this.tabs) {
+        if (!view) continue;
+        const active = id === this.active && !error;
+        view.setVisible(active);
+        if (active) view.setBounds({ x: 0, y: 0, width: fullWidth, height: fullHeight });
+      }
+      if (this.devtools.isOpen) this.devtools.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+      return;
+    }
     const y = CHROME_HEIGHT + this.suggestionCount * 36 + (this.media.player ? 44 : 0) + (this.find ? 40 : 0);
+    const contentHeight = Math.max(1, height - y);
+    const available = Math.max(1, width - (this.panel ? 340 : 0));
+    const docked = this.devtools.isOpen && this.devtools.tabId === this.active;
+    const dockWidth = docked ? Math.min(Math.max(0, available - 1), dockedDevToolsWidth(available)) : 0;
+    const pageWidth = Math.max(1, available - dockWidth);
     for (const [id, { view, error }] of this.tabs) {
       if (!view) continue;
       view.setVisible(id === this.active && !error);
-      view.setBounds({ x: 0, y, width: Math.max(1, width - (this.panel ? 340 : 0)), height: Math.max(1, height - y) });
+      view.setBounds({ x: 0, y, width: id === this.active ? pageWidth : available, height: contentHeight });
     }
+    if (docked) {
+      this.devtools.setBounds({ x: pageWidth, y, width: dockWidth, height: contentHeight });
+    }
+  }
+
+  private extensionUpdate(tabId: number, changeInfo: TabExtensionUpdates) {
+    try { this.extensionEvents?.updated(tabId, changeInfo); } catch { /* Extension listeners are best effort. */ }
+  }
+
+  private extensionActivated(tabId: number) {
+    try { this.extensionEvents?.activated(tabId); } catch { /* Extension listeners are best effort. */ }
+  }
+
+  private extensionRemoved(tabId: number) {
+    try { this.extensionEvents?.removed(tabId, false); } catch { /* Extension listeners are best effort. */ }
   }
 
   list(): TabInfo[] {
@@ -159,29 +225,49 @@ export class TabManager {
       }
       return { action: 'deny' };
     });
+    const navigable = (url: string) => !!webURL(url) || isSafeViewSourceURL(url);
     wc.on('will-navigate', e => {
-      if (!webURL(e.url)) e.preventDefault();
+      if (!navigable(e.url)) e.preventDefault();
     });
     wc.on('will-redirect', e => {
-      if (e.isMainFrame && !webURL(e.url)) e.preventDefault();
+      if (e.isMainFrame && !navigable(e.url)) e.preventDefault();
     });
+    installContextMenu(wc, () => this.contextMenuOptions(tab), this.win);
     wc.on('audio-state-changed', e => {
       this.media.setAudible(id, e.audible);
       this.updateBackgroundThrottling();
     });
+    wc.on('enter-html-full-screen', () => {
+      this.fullscreenTabId = id;
+      this.layout();
+      this.changed();
+    });
+    wc.on('leave-html-full-screen', () => {
+      if (this.fullscreenTabId === id) {
+        this.fullscreenTabId = null;
+        this.layout();
+        this.changed();
+      }
+    });
     wc.on('page-favicon-updated', (_, icons) => {
       tab.icon = icons.find(icon => /^https?:\/\//.test(icon)) ?? '';
+      if (tab.icon) this.extensionUpdate(id, { favIconUrl: tab.icon });
       this.changed();
     });
     wc.on('page-title-updated', (_, title) => {
       if (title) tab.title = title;
+      if (title) this.extensionUpdate(id, { title });
       this.changed();
     });
-    wc.on('did-start-loading', this.changed);
+    wc.on('did-start-loading', () => {
+      this.changed();
+      this.extensionUpdate(id, { status: 'loading' });
+    });
     wc.on('did-stop-loading', () => {
       if (!tab.error && wc.getURL()) tab.url = wc.getURL();
       if (wc.getTitle()) tab.title = wc.getTitle();
       this.changed();
+      this.extensionUpdate(id, { status: 'complete' });
     });
     wc.on('did-start-navigation', e => {
       if (!e.isMainFrame || e.isSameDocument) return;
@@ -195,9 +281,10 @@ export class TabManager {
       this.updateBackgroundThrottling();
       tab.url = url;
       this.changed();
+      this.extensionUpdate(id, { url });
     });
     wc.on('did-navigate-in-page', (_, url, main) => {
-      if (main) { tab.url = url; this.changed(); }
+      if (main) { tab.url = url; this.changed(); this.extensionUpdate(id, { url }); }
     });
     wc.on('did-finish-load', () => {
       if (wc.getTitle()) tab.title = wc.getTitle();
@@ -228,7 +315,7 @@ export class TabManager {
     return wc;
   }
 
-  create(url = HOME) {
+  create(url = HOME, options: { active?: boolean; pinned?: boolean; index?: number } = {}) {
     const id = this.nextId++;
     const tab: Tab = {
       id,
@@ -240,26 +327,92 @@ export class TabManager {
       error: '',
       savedBlocked: 0,
       sleeping: false,
-      pinned: false,
+      pinned: options.pinned === true,
       muted: false,
       lastActiveAt: Date.now(),
     };
     this.tabs.set(id, tab);
-    this.attachView(tab);
-    this.select(id);
-    this.navigate(url);
-    if (url === HOME) this.focusAddress();
+    if (options.index !== undefined && Number.isInteger(options.index)) {
+      const entries = [...this.tabs.entries()];
+      const current = entries.findIndex(([tabId]) => tabId === id);
+      const [entry] = entries.splice(current, 1);
+      entries.splice(Math.max(0, Math.min(entries.length, options.index)), 0, entry);
+      this.tabs.clear();
+      for (const [tabId, item] of entries) this.tabs.set(tabId, item);
+    }
+    const view = this.attachView(tab);
+    if (options.active === false) {
+      const internal = internalExtensionURL(url);
+      const parsed = parseAddress(url, this.profile.settings.engine);
+      const target = internal ?? (transport(parsed.url, true, 'GET').redirectURL ?? parsed.url);
+      tab.url = target;
+      void view.loadURL(target).catch(() => {});
+      this.layout();
+      this.changed();
+    } else {
+      this.select(id);
+      if (url === HOME) {
+        this.navigate(url);
+        this.focusAddress();
+      } else if (isSafeViewSourceURL(url)) {
+        void this.wc.loadURL(url).catch(() => {});
+      } else this.navigateTab(id, url);
+    }
+    return id;
+  }
+
+  private contextMenuOptions(tab: Tab): ContextMenuOptions {
+    return {
+      engine: this.profile.settings.engine,
+      window: this.win,
+      openInNewTab: url => {
+        if (webURL(url) || isSafeViewSourceURL(url)) this.create(url);
+      },
+      openInPrivateWindow: this.openPrivate
+        ? url => {
+            const safe = webURL(url);
+            if (safe) this.openPrivate?.(safe.href);
+          }
+        : undefined,
+      openDevTools: () => this.openDevTools(tab.id),
+    };
+  }
+
+  openDevTools(id = this.active) {
+    if (!this.tabs.has(id)) return;
+    if (id !== this.active) this.select(id);
+    const tab = this.tabs.get(id);
+    if (!tab || id !== this.active) return;
+    const wc = this.wc;
+    if (this.devtools.isOpen && this.devtools.tabId === id) {
+      this.devtools.focus();
+      return;
+    }
+    this.devtools.open(id, wc);
+  }
+
+  closeDevTools() {
+    this.devtools.close();
+  }
+
+  toggleDevTools() {
+    const tab = this.current;
+    if (!tab) return;
+    if (this.devtools.isOpen && this.devtools.tabId === tab.id) this.closeDevTools();
+    else this.openDevTools(tab.id);
   }
 
   private wake(tab: Tab) {
     if (!tab.sleeping && tab.view) return;
     const wc = this.attachView(tab);
     tab.lastActiveAt = Date.now();
-    const url = webURL(tab.url) ? tab.url : HOME;
+    const url = internalExtensionURL(tab.url) ?? (webURL(tab.url) || isSafeViewSourceURL(tab.url) ? tab.url : HOME);
     void wc.loadURL(url).catch(() => {});
   }
 
   private detachView(tab: Tab) {
+    if (this.fullscreenTabId === tab.id) this.fullscreenTabId = null;
+    if (this.devtools.tabId === tab.id) this.devtools.close();
     const { view, wcId } = tab;
     tab.view = null;
     tab.wcId = null;
@@ -380,7 +533,11 @@ export class TabManager {
     if (this.find) this.setFind(false);
     const now = Date.now();
     const prev = this.tabs.get(this.active);
-    if (prev && prev.id !== id) prev.lastActiveAt = now;
+    const changedTab = prev?.id !== id;
+    if (prev && changedTab) {
+      prev.lastActiveAt = now;
+      if (this.devtools.isOpen) this.devtools.close();
+    }
     this.active = id;
     next.lastActiveAt = now;
     if (next.sleeping || !next.view) this.wake(next);
@@ -388,6 +545,7 @@ export class TabManager {
     this.layout();
     this.wc.focus();
     this.changed();
+    if (changedTab) this.extensionActivated(id);
   }
 
   navigate(input: string) {
@@ -396,6 +554,46 @@ export class TabManager {
     const url = transport(parsed.url, true, 'GET').redirectURL ?? parsed.url;
     this.current.url = url;
     void wc.loadURL(url).catch(() => {});
+  }
+
+  navigateTab(id: number, input: string) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    const internal = internalExtensionURL(input);
+    const parsed = parseAddress(input, this.profile.settings.engine);
+    const url = internal ?? (transport(parsed.url, true, 'GET').redirectURL ?? parsed.url);
+    tab.url = url;
+    if (!tab.view || tab.sleeping) {
+      this.wake(tab);
+      this.layout();
+    } else {
+      void tab.view.webContents.loadURL(url).catch(() => {});
+    }
+    this.changed();
+  }
+
+  setMuted(id: number, muted: boolean) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    tab.muted = muted;
+    const wc = tab.view?.webContents;
+    if (wc && !wc.isDestroyed()) wc.setAudioMuted(muted);
+    this.changed();
+  }
+
+  reloadTab(id: number, bypassCache = false) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    if (!tab.view || tab.sleeping) {
+      this.wake(tab);
+      this.layout();
+      this.changed();
+      return;
+    }
+    const wc = tab.view.webContents;
+    if (wc.isDestroyed()) return;
+    if (bypassCache) wc.reloadIgnoringCache();
+    else wc.reload();
   }
 
   setFind(show: boolean) {
@@ -434,14 +632,20 @@ export class TabManager {
     if (this.closed.length > 25) this.closed.shift();
     this.detachView(tab);
     if (!tab.sleeping && this.profile.settings.memorySaver) this.trimSessionCache();
+    this.extensionRemoved(id);
     if (!this.tabs.size) this.win.close();
     else if (id === this.active) this.select([...this.tabs.keys()][Math.min(index, this.tabs.size - 1)]);
     this.changed();
   }
 
   dispose() {
+    this.disposed = true;
+    this.devtools.dispose();
     this.memory.stop();
-    for (const tab of this.tabs.values()) this.detachView(tab);
+    for (const [id, tab] of this.tabs) {
+      this.detachView(tab);
+      try { this.extensionEvents?.removed(id, true); } catch { /* Extension listeners are best effort. */ }
+    }
     this.tabs.clear();
     this.media.stop();
   }

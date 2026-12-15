@@ -1,18 +1,21 @@
 appId: com.nyx.browser
 productName: Nyx Browser
-electronVersion: 45.7.0
+electronVersion: 45.5.0
+afterSign: scripts/after-sign.js
 # Bundle the static AppImage runtime so FUSE 3 desktops do not need libfuse.so.2.
 toolsets:
   appimage: "1.0.3"
 asar: true
+# Matches castLabs' required EVS VMP fuse whitelist (file:// navigation is blocked in security.ts).
 electronFuses:
   runAsNode: false
-  grantFileProtocolExtraPrivileges: false
+  grantFileProtocolExtraPrivileges: true
   enableCookieEncryption: true
   enableNodeOptionsEnvironmentVariable: false
   enableNodeCliInspectArguments: false
   onlyLoadAppFromAsar: true
   enableEmbeddedAsarIntegrityValidation: true
+  loadBrowserProcessSpecificV8Snapshot: false
 npmRebuild: false
 nodeGypRebuild: false
 directories:

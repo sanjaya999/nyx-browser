@@ -64,9 +64,9 @@ if (unsafeSwitches.some(flag => app.commandLine.hasSwitch(flag))) {
     });
     updater.start();
     installIPC(windows);
-    function open(incognito: boolean) {
+    function open(incognito: boolean, url?: string) {
       const browser = new Browser(incognito, incognito ? new Storage() : profile, shields,
-        () => open(true), () => open(false), incognito ? undefined : updater);
+        link => open(true, link), () => open(false), incognito ? undefined : updater, url);
       windows.add(browser);
       browser.win.once('closed', () => windows.delete(browser));
     }

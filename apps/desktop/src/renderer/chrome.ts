@@ -66,6 +66,40 @@
   $('#sleeping').append(sleepingCount);
   let lastTabs = '';
   let lastPanel = '';
+  let lastExtensionActions = '';
+  const extensionActions = $('#extension-actions');
+  function badgeColor(value: string) {
+    return typeof value === 'string' && value.length <= 64 &&
+      /^(?:#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla)\(\s*[0-9.,%+\-\s]+\)|[a-z]{3,20})$/i.test(value)
+      ? value : '#8b96ff';
+  }
+  function extensionActionButton(action: ExtensionActionInfo) {
+    const el = node('button', '', 'extension-action');
+    el.type = 'button';
+    el.dataset.extensionId = action.id;
+    const title = action.title || action.name;
+    el.title = title;
+    el.setAttribute('aria-label', title);
+    const initial = () => node('span', (action.name || action.title || '?').trim().charAt(0).toUpperCase() || '?', 'extension-initial');
+    if (action.icon && /^data:image\/(?:png|jpe?g|webp|gif|ico|bmp);base64,/i.test(action.icon)) {
+      const img = node('img');
+      img.alt = '';
+      img.src = action.icon;
+      img.onerror = () => img.replaceWith(initial());
+      el.append(img);
+    } else el.append(initial());
+    const badge = node('span', action.badgeText || '', 'extension-badge');
+    badge.style.backgroundColor = badgeColor(action.badgeColor);
+    el.append(badge);
+    el.onclick = e => {
+      e.stopPropagation();
+      const rect = el.getBoundingClientRect();
+      send('extensionClick', action.id, {
+        x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height),
+      });
+    };
+    return el;
+  }
   const panels: Panel[] = ['menu', 'extensions', 'passwords', 'shields', 'bookmarks', 'history', 'downloads'];
   for (const panel of panels) btn(panel).onclick = () => send('panel', state.panel === panel ? null : panel);
   for (const id of ['new','private','reopen','back','forward','reload','bookmark'] as const)
@@ -367,16 +401,29 @@
   filter.oninput = drawPanel;
   let mediaStatus = '';
   async function probeWidevine() {
-    try {
+    const tryRobustness = async (robustness: string) => {
       const access = await navigator.requestMediaKeySystemAccess('com.widevine.alpha', [{
-        initDataTypes: ['cenc'], videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' }],
-      }, { initDataTypes: ['webm'], videoCapabilities: [{ contentType: 'video/webm; codecs="vp9"' }] }]);
+        initDataTypes: ['cenc'],
+        videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"', robustness }],
+      }, {
+        initDataTypes: ['webm'],
+        videoCapabilities: [{ contentType: 'video/webm; codecs="vp9"', robustness }],
+      }]);
       await access.createMediaKeys();
-      mediaStatus = 'Media keys ready. Playback depends on the service.';
-      send('mediaProbe', true);
+    };
+    try {
+      await tryRobustness('HW_SECURE_ALL');
+      mediaStatus = 'Media keys ready (Widevine L1 hardware-secure).';
+      send('mediaProbe', 'L1');
     } catch {
-      mediaStatus = 'Media keys unavailable. Restart Nyx after first installation.';
-      send('mediaProbe', false);
+      try {
+        await tryRobustness('SW_SECURE_CRYPTO');
+        mediaStatus = 'Media keys ready (Widevine L3 software-secure). Playback depends on the service.';
+        send('mediaProbe', 'L3');
+      } catch {
+        mediaStatus = 'Media keys unavailable. Restart Nyx after first installation.';
+        send('mediaProbe', 'unavailable');
+      }
     }
     if (state.panel === 'settings') drawPanel();
   }
@@ -398,6 +445,12 @@
     if (lastTabs !== tabsKey) {
       lastTabs = tabsKey;
       $('#tabs').replaceChildren(...state.tabs.map(tabElement));
+    }
+    const extensionActionList = state.private ? [] : state.extensionActions ?? [];
+    const extensionActionKey = JSON.stringify(extensionActionList);
+    if (lastExtensionActions !== extensionActionKey) {
+      lastExtensionActions = extensionActionKey;
+      extensionActions.replaceChildren(...extensionActionList.map(extensionActionButton));
     }
     if (switched && document.activeElement === url) send('suggest', null);
     if (switched) $('.tab.active').scrollIntoView({ block: 'nearest', inline: 'nearest' });

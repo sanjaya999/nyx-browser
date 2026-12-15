@@ -6,6 +6,19 @@ export function webURL(raw: string): URL | undefined {
   } catch { /* Invalid navigation. */ }
 }
 
+// View source stays restricted to ordinary web pages; privileged schemes and
+// nested view-source targets are never exposed to renderer navigation.
+const VIEW_SOURCE = 'view-source:';
+
+export function viewSourceURL(raw: string): string | undefined {
+  const url = webURL(raw);
+  return url ? VIEW_SOURCE + url.href : undefined;
+}
+
+export function isSafeViewSourceURL(raw: string): boolean {
+  return raw.startsWith(VIEW_SOURCE) && !!webURL(raw.slice(VIEW_SOURCE.length));
+}
+
 const loopback = (url: URL) => ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
 
 export function transport(raw: string, main: boolean, method: string) {

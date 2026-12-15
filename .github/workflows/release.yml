@@ -86,9 +86,20 @@ jobs:
             windows-electron-
       - timeout-minutes: 10
         run: npm install --no-audit --no-fund --prefer-offline
+      - name: Install castLabs EVS CLI for Windows VMP signing (when configured)
+        shell: pwsh
+        env:
+          EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+          EVS_PASSWD: ${{ secrets.EVS_PASSWORD }}
+        run: |
+          if ($env:EVS_ACCOUNT_NAME -and $env:EVS_PASSWD) {
+            python -m pip install --quiet castlabs-evs
+          }
       - timeout-minutes: 18
         env:
           NYX_FILTERS: live
+          EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+          EVS_PASSWD: ${{ secrets.EVS_PASSWORD }}
         shell: pwsh
         run: |
           npm run build:core

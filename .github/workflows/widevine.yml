@@ -5,7 +5,15 @@ on:
     branches: [staging]
     paths:
       - .github/workflows/widevine.yml
+      - apps/desktop/electron-builder.yml
+      - apps/desktop/package.json
       - apps/desktop/src/main/widevine.ts
+      - apps/desktop/src/main/browser-window.ts
+      - apps/desktop/src/main/ipc.ts
+      - apps/desktop/src/renderer/chrome.ts
+      - apps/desktop/src/shared.d.ts
+      - apps/desktop/scripts/pack-ecs.mjs
+      - apps/desktop/scripts/after-sign.js
 permissions:
   contents: read
 jobs:
@@ -16,10 +24,10 @@ jobs:
         include:
           - os: ubuntu-22.04
             platform: linux
-            sha: e935b347a661ad4f12714fae91bdc63d3be650bc2742d20485114f13a600914f
+            target: linux
           - os: windows-latest
             platform: win32
-            sha: 395da63f026e8327dee5dde28f493290ffd8ef6fa7b428dc46fbcd5ab9913dc5
+            target: win
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -30,11 +38,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Fetch pinned castLabs ECS runtime
-        run: |
-          curl --fail --location --retry 3 "https://github.com/castlabs/electron-releases/releases/download/v45.5.0%2Bwvcus/electron-v45.5.0%2Bwvcus-${{ matrix.platform }}-x64.zip" -o apps/desktop/ecs.zip
-          echo "${{ matrix.sha }}  apps/desktop/ecs.zip" | sha256sum --check -
-      - name: Build Nyx
+      - name: Build Nyx with pinned castLabs ECS runtime
         env:
           NYX_FILTERS: live
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
@@ -46,7 +50,7 @@ jobs:
           cp -r packages/adblock-core/dist/bundle/* apps/desktop/resources/filters/
           npm run build:desktop
           cd apps/desktop
-          npx --no-install electron-builder --x64 --dir --publish never -c.electronDist=ecs.zip -c.electronVersion=45.5.0 -c.productName="Nyx Widevine Test" -c.appId=com.nyx.browser.widevinetest
+          node scripts/pack-ecs.mjs ${{ matrix.target }} --x64 --dir --publish never -c.productName="Nyx Widevine Test" -c.appId=com.nyx.browser.widevinetest
       - name: Check sandboxed Linux media keys after first-launch provisioning
         if: runner.os == 'Linux'
         run: |

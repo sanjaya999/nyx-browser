@@ -1,7 +1,14 @@
 type Mode = 'strict' | 'standard' | 'off';
 type ExtensionAction = 'store' | 'crx' | 'upgrade' | 'install' | 'enable' | 'disable' | 'remove' | 'options' | 'popup';
+interface ExtensionActionInfo {
+  id: string; name: string; title: string; badgeText: string; badgeColor: string; popup: boolean; icon?: string;
+}
+interface ExtensionPanelEntry {
+  id: string; name: string; version: string; enabled: boolean; source?: 'store' | 'crx'; popup: boolean; options: boolean; error?: string;
+  action?: { title: string; badgeText: string; badgeColor: string; icon?: string };
+}
 interface ExtensionPanel {
-  entries: { id: string; name: string; version: string; enabled: boolean; source?: 'store' | 'crx'; popup: boolean; options: boolean; error?: string }[];
+  entries: ExtensionPanelEntry[];
   busy: boolean; notice: string; automatic: boolean;
 }
 type UpdateAction = 'check' | 'download' | 'install';
@@ -27,7 +34,7 @@ interface MemoryReport {
 interface BrowserState {
   widevine: string; updates?: UpdatePanel;
   listing?: { id: string; installed: boolean };
-  extensions?: ExtensionPanel;
+  extensions?: ExtensionPanel; extensionActions?: ExtensionActionInfo[];
   failure?: { title: string; advice: string; icon: string; code: string };
   suggestions: boolean; rememberHistory: boolean; autofill: boolean;
   loginSite: string; accounts: string[]; vault: boolean;
@@ -38,7 +45,8 @@ interface BrowserState {
 }
 interface Actions {
   update: [UpdateAction]; autoUpdate: [boolean];
-  extension: [ExtensionAction, string]; addListing: [string]; extensionUpdates: [boolean];
+  extension: [ExtensionAction, string]; extensionClick: [string, { x: number; y: number; width: number; height?: number }?];
+  addListing: [string]; extensionUpdates: [boolean];
   devtools: []; suggest: [string | null]; suggestions: [boolean]; rememberHistory: [boolean]; autofill: [boolean];
   fill: [string, string]; forget: [string, string];
   new: []; switch: [number]; close: [number]; mute: [number]; reopen: []; private: [];
@@ -46,7 +54,7 @@ interface Actions {
   panel: [Panel | null]; mode: [Mode]; keepAlive: [boolean]; tray: [boolean];
   memorySaver: [boolean]; sleepIdle: []; engine: [Engine];
   find: [boolean]; search: [string, boolean, boolean]; media: [MediaCommand];
-  cancel: [number]; reveal: [number]; ready: []; toolbarReady: []; mediaProbe: [boolean];
+  cancel: [number]; reveal: [number]; ready: []; toolbarReady: []; mediaProbe: ['L1' | 'L3' | 'unavailable' | boolean];
 }
 interface Window {
   nyxChrome: {

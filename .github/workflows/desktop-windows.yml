@@ -71,8 +71,22 @@ jobs:
         timeout-minutes: 5
         run: npm run build:desktop
 
+      - name: Install castLabs EVS CLI for Windows VMP signing (non-PR builds when configured)
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+          EVS_PASSWD: ${{ secrets.EVS_PASSWORD }}
+        run: |
+          if ($env:EVS_ACCOUNT_NAME -and $env:EVS_PASSWD) {
+            python -m pip install --quiet castlabs-evs
+          }
+
       - name: Package Windows NSIS & Portable .exe
         timeout-minutes: 12
+        env:
+          EVS_ACCOUNT_NAME: ${{ github.event_name != 'pull_request' && secrets.EVS_ACCOUNT_NAME || '' }}
+          EVS_PASSWD: ${{ github.event_name != 'pull_request' && secrets.EVS_PASSWORD || '' }}
         run: npm --workspace=@nyx/desktop run pack:win
 
       - name: Install Nyx and check Windows renderer startup

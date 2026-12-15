@@ -96,6 +96,18 @@ nav {
   background: var(--surface); border-bottom: 1px solid #00000066; box-shadow: 0 1px 0 #ffffff06 inset;
 }
 nav > button { height: 34px; min-width: 34px; border-radius: 50%; padding: 0 }
+#extension-actions { display: flex; align-items: center; gap: 2px }
+#extension-actions:empty { display: none }
+.extension-action { position: relative; width: 34px; height: 34px; min-width: 34px; border-radius: 8px; padding: 0 }
+.extension-action img { width: 18px; height: 18px; border-radius: 4px; object-fit: contain }
+.extension-initial { font-size: 12px; font-weight: 700; color: #d8dcff }
+.extension-badge {
+  position: absolute; right: -2px; top: -1px; min-width: 16px; max-width: 42px; height: 16px; padding: 0 4px;
+  font-size: 10px; line-height: 16px; font-weight: 700; color: #fff; text-align: center;
+  border-radius: 8px; box-shadow: 0 0 0 2px var(--surface); pointer-events: none;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.extension-badge:empty { display: none }
 body.loading nav::after {
   content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px;
   background: linear-gradient(90deg, transparent, var(--accent), transparent); background-size: 40% 100%;

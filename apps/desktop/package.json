@@ -12,8 +12,8 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc && node scripts/copy-assets.mjs",
     "test": "vitest run",
-    "pack:linux": "electron-builder --linux AppImage deb --x64 --publish never",
-    "pack:win": "electron-builder --win nsis portable --x64 --publish never"
+    "pack:linux": "node scripts/pack-ecs.mjs linux",
+    "pack:win": "node scripts/pack-ecs.mjs win"
   },
   "dependencies": {
     "@ghostery/adblocker": "2.20.3",

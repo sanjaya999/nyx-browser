@@ -11,8 +11,13 @@ const publisher = '61f7f2a6bfcf74cd0bc1fe2497cc9b04254c658f79f2145392867ea836636
 export function listingId(url: string) {
   try {
     const page = new URL(url);
-    if (page.origin !== 'https://chromewebstore.google.com' || page.username || page.password) return;
-    return /^\/detail\/(?:[^/]+\/)?([a-p]{32})\/?$/.exec(page.pathname)?.[1];
+    if (page.username || page.password) return;
+    const path = page.origin === 'https://chromewebstore.google.com'
+      ? /^\/detail\/(?:[^/]+\/)?([a-p]{32})\/?$/.exec(page.pathname)?.[1]
+      : page.origin === 'https://chrome.google.com'
+      ? /^\/webstore\/detail\/(?:[^/]+\/)?([a-p]{32})\/?$/.exec(page.pathname)?.[1]
+      : undefined;
+    return path;
   } catch { return; }
 }
 

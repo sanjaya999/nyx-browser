@@ -1,3 +1,4 @@
+import { formatWidevineProbe } from './widevine';
 import { listingId } from './web-store';
 import { loginOrigin, readLogin, saveLogin, vaultAvailable } from './logins';
 import { app, dialog, ipcMain } from 'electron';
@@ -89,7 +90,22 @@ export function installIPC(windows: Set<Browser>) {
           void browser.extensions?.run(arg, forward, browser.win);
         }
         return;
-      case 'devtools': t.panel = null; t.wc.toggleDevTools(); break;
+      case 'extensionClick':
+        if (!browser.incognito && typeof arg === 'string' && /^[a-p]{32}$/.test(arg)) {
+          let anchor: { x: number; y: number; width?: number; height?: number } | undefined;
+          if (forward && typeof forward === 'object' && !Array.isArray(forward)) {
+            const raw = forward as Record<string, unknown>;
+            if (typeof raw.x === 'number' && Number.isFinite(raw.x) && typeof raw.y === 'number' && Number.isFinite(raw.y) &&
+                Math.abs(raw.x) <= 100_000 && Math.abs(raw.y) <= 100_000) {
+              const width = typeof raw.width === 'number' && Number.isFinite(raw.width) ? Math.max(0, raw.width) : undefined;
+              const height = typeof raw.height === 'number' && Number.isFinite(raw.height) ? Math.max(0, raw.height) : undefined;
+              anchor = { x: raw.x, y: raw.y, ...(width !== undefined ? { width } : {}), ...(height !== undefined ? { height } : {}) };
+            }
+          }
+          void browser.extensions?.clickAction(arg, browser.win, anchor);
+        }
+        return;
+      case 'devtools': t.panel = null; t.toggleDevTools(); break;
       case 'suggest': {
         const items = !browser.incognito && typeof arg === 'string' && arg.length <= 4096 ? p.suggest(arg) : [];
         t.suggestionCount = items.length;
@@ -117,7 +133,7 @@ export function installIPC(windows: Set<Browser>) {
         }
         break;
       }
-      case 'mediaProbe': console.info('NYX_WIDEVINE=' + (arg === true ? 'ready' : 'unavailable')); return;
+      case 'mediaProbe': console.info('NYX_WIDEVINE=' + formatWidevineProbe(arg).log); return;
       case 'toolbarReady': console.info('NYX_TOOLBAR_READY=ok'); return;
       case 'ready': t.focusAddress(); browser.refreshMemory(); break;
       case 'new': t.create(); break;

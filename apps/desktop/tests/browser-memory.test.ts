@@ -30,6 +30,12 @@ vi.mock('electron', async () => {
     send = vi.fn();
     focus = vi.fn();
     toggleDevTools = vi.fn();
+    setDevToolsWebContents = vi.fn();
+    openDevTools = vi.fn();
+    closeDevTools = vi.fn();
+    isDevToolsOpened = vi.fn(() => false);
+    inspectElement = vi.fn();
+    downloadURL = vi.fn();
     reload = vi.fn();
     reloadIgnoringCache = vi.fn();
     print = vi.fn();
@@ -106,7 +112,9 @@ describe('desktop memory and state IPC', () => {
     ctrl('p');
     expect(page.reload).toHaveBeenCalledOnce();
     expect(page.reloadIgnoringCache).toHaveBeenCalledOnce();
-    expect(page.toggleDevTools).toHaveBeenCalledOnce();
+    expect(page.openDevTools).toHaveBeenCalledWith({ mode: 'detach' });
+    expect(page.toggleDevTools).not.toHaveBeenCalled();
+    expect(browser.tabs.devtools.isOpen).toBe(true);
     expect(page.print).toHaveBeenCalledOnce();
     ctrl('n', true);
     expect(browser.openPrivate).toHaveBeenCalledOnce();
@@ -157,12 +165,18 @@ describe('desktop memory and state IPC', () => {
     const sender = browser.win.webContents;
     const wc = browser.tabs.wc;
     ipcMain.emit('nyx:command', { sender: wc, senderFrame: wc.mainFrame }, 'devtools');
-    expect(wc.toggleDevTools).not.toHaveBeenCalled();
+    expect(wc.openDevTools).not.toHaveBeenCalled();
     ipcMain.emit('nyx:command', { sender, senderFrame: sender.mainFrame }, 'panel', 'settings');
     expect(browser.tabs.panel).toBe('settings');
     ipcMain.emit('nyx:command', { sender, senderFrame: sender.mainFrame }, 'devtools');
-    expect(wc.toggleDevTools).toHaveBeenCalledOnce();
+    expect(wc.openDevTools).toHaveBeenCalledWith({ mode: 'detach' });
+    expect(wc.setDevToolsWebContents).toHaveBeenCalledOnce();
+    expect(wc.toggleDevTools).not.toHaveBeenCalled();
+    expect(browser.tabs.devtools.isOpen).toBe(true);
     expect(browser.tabs.panel).toBeNull();
+    ipcMain.emit('nyx:command', { sender, senderFrame: sender.mainFrame }, 'devtools');
+    expect(wc.closeDevTools).toHaveBeenCalledOnce();
+    expect(browser.tabs.devtools.isOpen).toBe(false);
   });
 
   it('drops download progress listeners when a window closes', () => {

@@ -1,7 +1,7 @@
-import { widevineStatus } from './widevine';
+import { allowWidevinePermission, widevineStatus } from './widevine';
 import { listingId } from './web-store';
 import { shellAsset, shellURL } from './shell-assets';
-import { app, BrowserWindow, dialog, session, type WebContents } from 'electron';
+import { app, BrowserWindow, dialog, session, type Session, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { pageFailure } from './page-failure';
@@ -15,6 +15,7 @@ import { TabManager } from './tab-manager';
 import { PlaybackTray } from './tray';
 import type { Updater } from './updates';
 import { HOME, hostname } from './url';
+import { webURL } from './security';
 
 const sessions = new WeakMap<Electron.Session, {
   windows: Set<Browser>; downloads: Downloads; extensions?: ExtensionManager;
@@ -34,15 +35,21 @@ export class Browser {
   readonly tabs: TabManager;
   readonly downloads: Downloads;
   readonly tray: PlaybackTray;
+  readonly session: Session;
   private disposed = false;
   private pending?: ReturnType<typeof setTimeout>;
 
   constructor(readonly incognito: boolean, profile: Storage, shields: NyxBlockingContext,
-    readonly openPrivate: () => void, readonly openNormal?: () => void, readonly updater?: Updater) {
+    readonly openPrivate: (url?: string) => void, readonly openNormal?: () => void, readonly updater?: Updater,
+    initialUrl?: string) {
     const ses = session.fromPartition(incognito ? 'nyx-private-' + randomUUID() : 'persist:nyx');
+    this.session = ses;
     shields.attach(ses, profile);
-    ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
-    ses.setPermissionCheckHandler(() => false);
+    ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
+      callback(allowWidevinePermission(permission, details?.requestingUrl));
+    });
+    ses.setPermissionCheckHandler((_wc, permission, requestingOrigin, details) =>
+      allowWidevinePermission(permission, details?.requestingUrl || requestingOrigin));
     ses.setDevicePermissionHandler(() => false);
     ses.setDisplayMediaRequestHandler((_request, respond) => respond(null));
     let shared = sessions.get(ses);
@@ -61,13 +68,15 @@ export class Browser {
     win.setMenu(null);
     win.webContents.on('will-navigate', e => e.preventDefault());
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    this.tabs = new TabManager(win, ses, profile, shields, this.refresh, this.shortcuts);
+    this.tabs = new TabManager(win, ses, profile, shields, this.refresh, this.shortcuts, this.openPrivate);
     this.tray = new PlaybackTray(this.tabs);
     if (!shared) {
       const windows = new Set<Browser>();
       const refresh = () => { for (const b of windows) b.refresh(); };
+      const focused = () => [...windows].find(b => !b.incognito && b.win?.isFocused?.())
+        ?? [...windows].find(b => !b.incognito);
       shared = { windows, downloads: new Downloads(ses, refresh),
-        extensions: incognito ? undefined : new ExtensionManager(ses, profile, win, refresh) };
+        extensions: incognito ? undefined : new ExtensionManager(ses, profile, win, refresh, () => windows, focused) };
       sessions.set(ses, shared);
       void shared.extensions?.restore();
       if (app.isPackaged) shared.extensions?.startUpdates();
@@ -75,6 +84,14 @@ export class Browser {
     shared.windows.add(this);
     this.downloads = shared.downloads;
     this.extensions = shared.extensions;
+    if (this.extensions) {
+      const manager = this.extensions;
+      this.tabs.extensionEvents = {
+        activated: tabId => manager.apis.tabActivated(this, tabId),
+        updated: (tabId, changeInfo) => manager.apis.tabUpdated(this, tabId, changeInfo),
+        removed: (tabId, closing) => manager.apis.tabRemoved(this, tabId, closing),
+      };
+    }
     this.shortcuts(win.webContents);
     this.tabs.memory.start(() => {
       const policy = pressurePolicy(systemFreeMB());
@@ -88,6 +105,7 @@ export class Browser {
       shellProtocol.unhandle('nyx');
       clearTimeout(this.pending);
       this.tabs.dispose();
+      this.extensions?.forgetBrowser(this);
       shared.windows.delete(this);
       const remaining = shared.windows.values().next().value;
       if (remaining) shared.extensions?.replaceOwner(win, remaining.win);
@@ -105,7 +123,7 @@ export class Browser {
       dialog.showErrorBox('Nyx could not load its toolbar', 'Reinstall Nyx from the official release and open the new installation.');
       win.destroy();
     });
-    this.tabs.create();
+    this.tabs.create(initialUrl && webURL(initialUrl) ? initialUrl : HOME);
   }
 
   private shortcuts = (wc: WebContents) => {
@@ -131,7 +149,7 @@ export class Browser {
         f5: () => t.wc.reloadIgnoringCache(),
       };
       const shifted: typeof commands = {
-        n: this.openPrivate, t: () => t.reopen(), tab: () => cycle(-1), i: () => t.wc.toggleDevTools(),
+        n: this.openPrivate, t: () => t.reopen(), tab: () => cycle(-1), i: () => t.toggleDevTools(),
         r: () => t.wc.reloadIgnoringCache(), o: () => { t.panel = 'bookmarks'; },
         '+': () => zoom(1), '=': () => zoom(1),
       };
@@ -140,8 +158,8 @@ export class Browser {
         const id = [...t.tabs.keys()].at(key === '9' ? -1 : Number(key) - 1);
         if (id !== undefined) t.select(id);
       } : input.control && Object.hasOwn(bindings, key) ? bindings[key]
-        : key === 'escape' ? () => { if (t.find) t.setFind(false); else t.panel = null; }
-        : key === 'f12' ? () => t.wc.toggleDevTools()
+        : key === 'escape' ? (t.isHtmlFullscreen ? undefined : () => { if (t.find) t.setFind(false); else t.panel = null; })
+        : key === 'f12' ? () => t.toggleDevTools()
         : key === 'f5' ? () => t.wc.reload() : undefined;
       if (command) { e.preventDefault(); command(); this.refreshNow(); }
     });
@@ -181,6 +199,7 @@ export class Browser {
       listing: listing ? { id: listing, installed: p.extensions.some(e => e.id === listing) } : undefined,
       widevine: widevineStatus, updates: this.updater?.state,
       extensions: t.panel === 'extensions' ? this.extensions?.state() : undefined,
+      extensionActions: !this.incognito && this.extensions ? this.extensions.actionsForBrowser(this) : undefined,
       suggestions: p.settings.suggestions, rememberHistory: p.settings.rememberHistory, autofill: p.settings.autofill,
       failure: t.current.error ? pageFailure(t.current.error) : undefined,
       loginSite, vault: !this.incognito && t.panel === 'passwords' && vaultAvailable(),
