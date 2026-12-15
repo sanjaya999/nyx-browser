@@ -37,6 +37,12 @@ sleep 3
 adb exec-out screencap -p > smoke/password-filled.png
 if python3 .github/scripts/ui_tap.py text=nyxtester; then echo "PASSWORD_FILLED=ok"; else echo "::warning::Username was not filled"; fi
 
+# ---- Launcher icon (app drawer) ------------------------------------------------
+adb shell input keyevent KEYCODE_HOME; sleep 2
+adb shell input swipe $((W / 2)) $((H * 85 / 100)) $((W / 2)) $((H * 25 / 100)) 300; sleep 3
+adb exec-out screencap -p > smoke/launcher-icon.png
+adb shell input keyevent KEYCODE_HOME
+
 adb logcat -d > smoke/logcat.txt || true
 adb shell dumpsys meminfo com.nyx.browser > smoke/meminfo.txt || true
 grep -E "TOTAL PSS|TOTAL RSS|Native Heap|Dalvik Heap" smoke/meminfo.txt | head -8 || true

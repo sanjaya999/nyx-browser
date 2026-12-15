@@ -1,15 +1,13 @@
+<!-- Nyx "Eclipse" icon — foreground layer. Source: apps/desktop/resources/icon.svg -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <path
-        android:fillColor="#7C8CFF"
-        android:pathData="M54,22L30,33v18c0,16.65 10.24,32.22 24,36 13.76,-3.78 24,-19.35 24,-36V33L54,22z" />
-    <path
-        android:fillColor="#101114"
-        android:pathData="M54,32L38,39.5v11.5c0,10.5 6.4,20.4 16,23.2 9.6,-2.8 16,-12.7 16,-23.2V39.5L54,32z" />
-    <path
-        android:fillColor="#7C8CFF"
-        android:pathData="M48,44l15,10 -15,10z" />
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+  <group android:translateX="18" android:translateY="18" android:scaleX="0.140625" android:scaleY="0.140625">
+    <path android:pathData="M41,256 a215,215 0 1,0 430,0 a215,215 0 1,0 -430,0 Z"><aapt:attr name="android:fillColor"><gradient android:type="radial" android:centerX="256" android:centerY="256" android:gradientRadius="215"><item android:offset="0" android:color="#8C8B96FF"/><item android:offset="0.55" android:color="#8C8B96FF"/><item android:offset="1" android:color="#008B96FF"/></gradient></aapt:attr></path>
+    <path android:pathData="M122,256 a134,134 0 1,0 268,0 a134,134 0 1,0 -268,0 Z"><aapt:attr name="android:fillColor"><gradient android:type="linear" android:startX="122" android:startY="390" android:endX="390" android:endY="122"><item android:offset="0" android:color="#FFFFFFFF"/><item android:offset="0.35" android:color="#FFB9C0FF"/><item android:offset="1" android:color="#FF6A4CFF"/></gradient></aapt:attr></path>
+    <path android:pathData="M148,240 a124,124 0 1,0 248,0 a124,124 0 1,0 -248,0 Z" android:fillColor="#FF08090F"/>
+    <path android:pathData="M103,351 a58,58 0 1,0 116,0 a58,58 0 1,0 -116,0 Z"><aapt:attr name="android:fillColor"><gradient android:type="radial" android:centerX="161" android:centerY="351" android:gradientRadius="58"><item android:offset="0" android:color="#F2FFFFFF"/><item android:offset="0.3" android:color="#80C9CEFF"/><item android:offset="1" android:color="#008B96FF"/></gradient></aapt:attr></path>
+    <path android:pathData="M152,351 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0 Z" android:fillColor="#FFFFFFFF"/>
+  </group>
 </vector>
