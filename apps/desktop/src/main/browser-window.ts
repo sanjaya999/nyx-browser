@@ -13,7 +13,9 @@ import { Storage } from './storage';
 import type { NyxBlockingContext } from './shields';
 import { TabManager } from './tab-manager';
 import { isQuitting, PlaybackTray } from './tray';
-import { NEW_TAB_CSP, newTabPage } from './newtab';
+import { applyNewTabCommand, newTabCSP, newTabPage } from './newtab';
+import { Toasts } from './toast';
+import { groupHistory } from './history';
 import type { SavedWindow } from './session-store';
 import type { Updater } from './updates';
 import { HOME, hostname } from './url';
@@ -37,10 +39,12 @@ export class Browser {
   readonly tabs: TabManager;
   readonly downloads: Downloads;
   readonly tray: PlaybackTray;
+  readonly toasts: Toasts;
   readonly session: Session;
   private disposed = false;
   private pending?: ReturnType<typeof setTimeout>;
   private closeConfirmed = false;
+  private shownPanel: Panel | null = null;
   private confirming = false;
   /** Called after every state push, so the app can remember open tabs. */
   onStateChange?: () => void;
@@ -64,7 +68,7 @@ export class Browser {
     if (!shared) ses.protocol.handle('nyx', request => {
       if (request.url !== HOME) return new Response('', { status: 404 });
       return new Response(newTabPage(profile, incognito),
-        { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': NEW_TAB_CSP, 'cache-control': 'no-store' } });
+        { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': newTabCSP(profile.settings.engine), 'cache-control': 'no-store' } });
     });
     const { win } = this;
     const shellProtocol = win.webContents.session.protocol;
@@ -74,13 +78,18 @@ export class Browser {
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     this.tabs = new TabManager(win, ses, profile, shields, this.refresh, this.shortcuts, this.openPrivate);
     this.tray = new PlaybackTray(this.tabs);
+    this.toasts = new Toasts(win, () => this.pageArea());
+    win.on('resize', () => this.toasts.layout());
+    this.tabs.internalLink = (wc, target) => this.newTabCommand(wc, target);
     win.on('close', event => this.confirmClose(event, profile));
     if (!shared) {
       const windows = new Set<Browser>();
       const refresh = () => { for (const b of windows) b.refresh(); };
       const focused = () => [...windows].find(b => !b.incognito && b.win?.isFocused?.())
         ?? [...windows].find(b => !b.incognito);
-      shared = { windows, downloads: new Downloads(ses, refresh),
+      // Toasts go to the window the user is looking at.
+      const front = () => [...windows].find(b => b.win?.isFocused?.()) ?? [...windows].at(-1);
+      shared = { windows, downloads: new Downloads(ses, refresh, (event, info) => front()?.downloadToast(event, info)),
         extensions: incognito ? undefined : new ExtensionManager(ses, profile, win, refresh, () => windows, focused) };
       sessions.set(ses, shared);
       void shared.extensions?.restore();
@@ -109,6 +118,7 @@ export class Browser {
       this.disposed = true;
       shellProtocol.unhandle('nyx');
       clearTimeout(this.pending);
+      this.toasts.dispose();
       this.tabs.dispose();
       this.extensions?.forgetBrowser(this);
       shared.windows.delete(this);
@@ -195,7 +205,7 @@ export class Browser {
         l: () => t.focusAddress(), k: () => t.focusAddress(), t: () => t.create(),
         w: () => t.close(t.active), f: () => t.setFind(true), r: () => t.current.error ? t.navigate(t.current.url) : t.wc.reload(),
         h: () => { t.panel = 'history'; }, j: () => { t.panel = 'downloads'; },
-        d: () => t.toggleBookmark(), p: () => t.wc.print(), ',': () => { t.panel = 'settings'; },
+        d: () => this.toggleBookmark(), p: () => t.wc.print(), ',': () => { t.panel = 'settings'; },
         n: this.openNormal, tab: () => cycle(1), pageup: () => cycle(-1), pagedown: () => cycle(1),
         '0': () => zoom(0), '=': () => zoom(1), '+': () => zoom(1), '-': () => zoom(-1),
         f5: () => t.wc.reloadIgnoringCache(),
@@ -221,6 +231,82 @@ export class Browser {
       if (command) { e.preventDefault(); command(); this.refreshNow(); }
     });
   };
+
+  /** The page region: below the toolbar bars, left of the side panel. */
+  private pageArea() {
+    const t = this.tabs;
+    const { width, height } = this.win.getContentBounds();
+    const y = t.isHtmlFullscreen ? 0 : t.chromeHeight + (t.media.player ? 44 : 0) + (t.find ? 40 : 0);
+    return { x: 0, y, width: Math.max(1, width - (t.panel && !t.isHtmlFullscreen ? 340 : 0)), height: Math.max(1, height - y) };
+  }
+
+  /** Show a short message above the page, optionally with one action button. */
+  toast(message: string, action?: { label: string; run: () => void }) {
+    if (!this.disposed) this.toasts.show(message, action);
+  }
+
+  downloadToast(event: 'started' | 'completed' | 'failed', info: DownloadInfo) {
+    if (this.disposed || this.win.isDestroyed()) return;
+    const name = info.name.length > 48 ? info.name.slice(0, 45) + '…' : info.name;
+    const showPanel = { label: 'Show', run: () => { this.tabs.panel = 'downloads'; this.refreshNow(); } };
+    if (event === 'started') this.toast('Downloading ' + name, showPanel);
+    else if (event === 'completed') this.toast(name + ' downloaded', {
+      label: 'Show in folder', run: () => this.downloads.run('reveal', info.id),
+    });
+    else if (info.status === 'interrupted') this.toast(name + ' failed', info.retry
+      ? { label: 'Retry', run: () => { this.downloads.run('retry', info.id); this.refreshNow(); } } : showPanel);
+  }
+
+  /** Star or unstar the current page, with an Edit / Undo toast. */
+  toggleBookmark() {
+    const t = this.tabs;
+    const p = t.profile;
+    const url = t.current.url;
+    const index = p.bookmarks.findIndex(e => e.url === url);
+    const removed = p.bookmarks[index];
+    t.toggleBookmark();
+    const added = p.bookmarks.some(e => e.url === url);
+    if (added && index < 0) {
+      this.toast('Bookmark added', { label: 'Edit', run: () => { t.panel = 'bookmarks'; this.refreshNow(); } });
+    } else if (!added && removed) {
+      this.toast('Bookmark removed', { label: 'Undo', run: () => {
+        if (p.bookmarks.some(e => e.url === removed.url)) return;
+        p.bookmarks.splice(Math.min(index, p.bookmarks.length), 0, removed);
+        p.save();
+        t.layout();
+        this.refreshNow();
+      } });
+    }
+  }
+
+  /** Links on the script-less new-tab page that change local data (remove or restore a tile). */
+  private newTabCommand(wc: WebContents, target: string) {
+    const profile = this.tabs.profile;
+    if (this.incognito) return false;
+    const command = applyNewTabCommand(profile, wc.getURL(), target);
+    if (!command) return false;
+    const reload = () => setImmediate(() => { if (!wc.isDestroyed() && wc.getURL() === HOME) wc.reload(); });
+    reload();
+    if (command.type === 'remove') {
+      this.toast('Removed ' + command.site + ' from new tab', { label: 'Undo', run: () => {
+        profile.unhideSites(command.site);
+        reload();
+      } });
+    }
+    return true;
+  }
+
+  zoom(step: -1 | 0 | 1) {
+    const wc = this.tabs.wc;
+    wc.setZoomLevel(step ? Math.max(-6, Math.min(8, wc.getZoomLevel() + step)) : 0);
+  }
+
+  private get zoomPercent() {
+    const tab = this.tabs.current;
+    const wc = tab.sleeping ? undefined : tab.view?.webContents;
+    if (!wc || wc.isDestroyed() || typeof wc.getZoomFactor !== 'function') return 100;
+    return Math.round(wc.getZoomFactor() * 100);
+  }
 
   refreshMemory(tier = pressurePolicy(systemFreeMB()).tier) {
     const { win, tabs } = this;
@@ -248,6 +334,13 @@ export class Browser {
     const { win, tabs: t } = this;
     if (win.isDestroyed() || !t.current || win.webContents.isDestroyed()) return;
     t.layout();
+    this.toasts.layout();
+    if (t.panel !== this.shownPanel) {
+      // Keyboard focus follows the side panel so arrow keys and Escape work, then returns to the page.
+      if (t.panel && !this.shownPanel) win.webContents.focus();
+      else if (!t.panel && win.webContents.isFocused?.() && !t.current.error && t.current.url !== HOME) t.wc.focus();
+      this.shownPanel = t.panel;
+    }
     this.tray.update();
     const p = t.profile;
     const loginSite = this.incognito || t.current.error ? '' : loginOrigin(t.current.url);
@@ -272,8 +365,9 @@ export class Browser {
         const all = this.downloads.list();
         return { downloadCount: all.length, downloading: all.filter(d => d.status === 'progressing').length };
       })(),
-      history: t.panel === 'history' ? p.history : [],
-      downloads: t.panel === 'downloads' ? this.downloads.list() : [],
+      history: t.panel === 'history' ? groupHistory(p.history) : [],
+      downloads: t.panel === 'downloads' ? this.downloads.list(true) : [],
+      version: app.getVersion(), zoom: this.zoomPercent,
     };
     win.webContents.send('nyx:state', state);
     try { this.onStateChange?.(); } catch (error) { console.warn('Cannot remember Nyx tabs', error); }

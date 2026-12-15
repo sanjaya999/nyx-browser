@@ -26,6 +26,7 @@
         <button id="passwords" data-icon="key" title="Passwords &amp; autofill" aria-label="Passwords &amp; autofill"></button>
         <button id="bookmark" data-icon="star" title="Bookmark this page"></button>
       </div>
+      <button id="zoom" class="zoom-indicator" type="button" hidden>100%</button>
       <button id="add-listing" hidden>Add to Nyx</button>
       <div id="extension-actions" role="group" aria-label="Extension actions"></div>
       <button id="downloads" data-icon="downloads" title="Downloads (Ctrl+J)" hidden></button>
@@ -50,8 +51,8 @@
       <button id="done" data-icon="close" title="Close find"></button>
     </section>
   </header>
-  <aside hidden>
-    <div class="heading"><h2></h2><button id="dismiss" data-icon="close" title="Close panel"></button></div>
+  <aside hidden role="complementary" aria-labelledby="panel-title">
+    <div class="heading"><h2 id="panel-title"></h2><button id="dismiss" data-icon="close" title="Close panel (Esc)" aria-label="Close panel"></button></div>
     <input id="filter" type="search" placeholder="Search" aria-label="Search panel">
     <div id="items"></div>
   </aside>
@@ -61,6 +62,7 @@
       <h2 id="error-title"></h2>
       <strong id="error-host" dir="ltr"></strong>
       <p id="reason"></p>
+      <ul id="error-tips"></ul>
       <div class="error-actions">
         <button id="retry">Try again</button>
         <button id="leave-error">Go back</button>

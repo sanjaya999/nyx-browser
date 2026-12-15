@@ -250,20 +250,214 @@
     return label;
   }
 
+  // ---------- Side panels ----------
+  Object.assign(paths, {
+    edit: 'M4 20h4L19 9l-4-4L4 16Zm9-13 4 4',
+    trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6m4-6v6',
+    folder: 'M3 6h6l2 2h10v11H3Z',
+    open: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6',
+    minus: 'M5 12h14',
+    settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19 12l2-1-1-3-2 .2-1.2-1.2L17 5l-3-1-1 2h-2l-1-2-3 1 .2 2L6 8.2 4 8l-1 3 2 1v0l-2 1 1 3 2-.2 1.2 1.2L7 19l3 1 1-2h2l1 2 3-1-.2-2 1.2-1.2 2 .2 1-3Z',
+  });
+  let drawnPanel: Panel | null = null;
+  let editing = '';
+  let editError = '';
+  let showClear = false;
+  let historyLimit = 150;
+  const clearChoice: ClearDataOptions = { range: 'hour', history: true, cache: true, cookies: false };
+
+  function iconButton(label: string, glyph: string, click: () => void, key = '') {
+    const b = button(label, click, glyph);
+    b.type = 'button';
+    b.setAttribute('aria-label', label);
+    if (key) b.dataset.key = key;
+    return b;
+  }
+  function textButton(label: string, click: () => void, key = '', cls = 'action-btn') {
+    const b = button(label, click);
+    b.type = 'button';
+    b.className = cls;
+    if (key) b.dataset.key = key;
+    return b;
+  }
+  function hostOf(raw: string) {
+    try { return new URL(raw).hostname.replace(/^www\./, ''); } catch { return raw; }
+  }
+  /** Letter tile, or the site's own https favicon (as on the bookmarks bar). Never a favicon service. */
+  function siteGlyph(entry: Entry) {
+    const letter = () => node('span', (entry.title.trim() || hostOf(entry.url) || '?').charAt(0).toUpperCase(), 'glyph');
+    if (entry.icon && /^https:\/\//.test(entry.icon)) {
+      const img = node('img', '', 'favicon');
+      img.alt = '';
+      img.referrerPolicy = 'no-referrer';
+      img.src = entry.icon;
+      img.onerror = () => img.replaceWith(letter());
+      return img;
+    }
+    return letter();
+  }
+  function empty(title: string, hint = '') {
+    const box = node('div', '', 'empty');
+    box.append(node('strong', title));
+    if (hint) box.append(node('p', hint));
+    return box;
+  }
+  function toggle(text: string, hint: string, checked: boolean, set: (value: boolean) => void) {
+    const label = node('label', '', 'setting');
+    const copy = node('span', '', 'setting-copy');
+    copy.append(node('span', text));
+    if (hint) copy.append(node('small', hint));
+    const input = node('input');
+    input.type = 'checkbox';
+    input.checked = checked;
+    input.onchange = () => set(input.checked);
+    label.append(copy, input);
+    return label;
+  }
+  function settingsSection(id: string, title: string, ...children: (Node | string)[]) {
+    const box = node('div', '', 'settings-section');
+    box.id = 'settings-' + id;
+    box.setAttribute('role', 'region');
+    box.setAttribute('aria-labelledby', box.id + '-title');
+    const heading = node('h3', title);
+    heading.id = box.id + '-title';
+    box.append(heading, ...children);
+    return box;
+  }
+  function engineSelect() {
+    const engines = node('select');
+    for (const engine of ['DuckDuckGo', 'Google']) engines.append(new Option(engine, engine));
+    engines.value = state.engine;
+    engines.onchange = () => send('engine', engines.value as Engine);
+    const label = node('label', '', 'setting');
+    const copy = node('span', '', 'setting-copy');
+    copy.append(node('span', 'Search engine'), node('small', 'Used in the address bar and on the new-tab page.'));
+    label.append(copy, engines);
+    return label;
+  }
+  function memoryCard() {
+    const card = node('div', '', 'memory-card');
+    const row = node('div', '', 'memory-row');
+    const total = node('strong');
+    total.id = 'nyx-ram';
+    total.title = 'Total working set across all Nyx processes and windows';
+    row.append(node('span', 'Nyx RAM'), total, node('span', '', 'pressure'));
+    const actions = node('div', '', 'memory-row');
+    const sleeping = node('small');
+    sleeping.id = 'sleep-count';
+    const purge = textButton('Turbo RAM Purge', () => send('sleepIdle'), 'purge');
+    purge.title = 'Put eligible background tabs to sleep and clear the code cache';
+    const result = node('div', purgeResult);
+    result.id = 'purge-result';
+    result.setAttribute('role', 'status');
+    actions.append(sleeping, purge);
+    card.append(row, toggle('Memory Saver', 'Sleeps tabs you haven’t used for a while. Playing tabs stay awake.',
+      state.memorySaver, v => send('memorySaver', v)), actions, result);
+    return card;
+  }
+  function siteShields() {
+    if (!/^https?:/.test(active.url)) return [node('p', 'Open a website to change its Shields settings.')];
+    const group = node('div', '', 'segments');
+    group.setAttribute('role', 'radiogroup');
+    group.setAttribute('aria-label', 'Shields level for this site');
+    for (const mode of ['strict', 'standard', 'off'] as const) {
+      const b = textButton(mode[0].toUpperCase() + mode.slice(1), () => send('mode', mode), 'mode-' + mode, '');
+      b.classList.toggle('selected', state.mode === mode);
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', String(state.mode === mode));
+      group.append(b);
+    }
+    return [node('h3', new URL(active.url).hostname), node('div', '', 'metric'), group,
+      node('p', 'Strict adds CNAME checks and YouTube ad filtering. Off allowlists this site.'),
+      toggle('Allowlist this site', '', state.mode === 'off', checked => send('mode', checked ? 'off' : 'strict'))];
+  }
+  function formatSize(bytes: number) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1048576) return (bytes / 1024).toFixed(0) + ' KB';
+    if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' MB';
+    return (bytes / 1073741824).toFixed(2) + ' GB';
+  }
+  function drawFailureTips(failure: NonNullable<BrowserState['failure']>) {
+    const tips = document.querySelector<HTMLElement>('#error-tips');
+    if (tips) tips.replaceChildren(...(failure.tips ?? []).map(tip => node('li', tip)));
+  }
+  function drawZoom() {
+    const zoom = document.querySelector<HTMLButtonElement>('#zoom');
+    if (!zoom) return;
+    const percent = state.zoom || 100;
+    zoom.hidden = percent === 100 || !!state.failure;
+    zoom.textContent = percent + '%';
+    zoom.title = 'Zoom ' + percent + '% · Click to reset (Ctrl+0)';
+    zoom.setAttribute('aria-label', 'Zoom ' + percent + ' percent. Reset to 100 percent');
+  }
+  const zoomButton = document.querySelector<HTMLButtonElement>('#zoom');
+  if (zoomButton) zoomButton.onclick = () => send('zoom', 0);
+
+  function focusables() {
+    return [...document.querySelectorAll<HTMLElement>('#items button, #items input, #items select, #items a[href]')]
+      .filter(el => !(el as HTMLButtonElement).disabled && el.getClientRects().length > 0);
+  }
+  // Arrow keys move between controls in a panel; Escape (handled in main) closes it.
+  $('aside').addEventListener('keydown', e => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) || e.altKey || e.ctrlKey || e.metaKey) return;
+    const target = e.target as HTMLElement;
+    if (target instanceof HTMLSelectElement) return;
+    const typing = target instanceof HTMLInputElement && target.type !== 'checkbox';
+    if (typing && !(target === filter && e.key === 'ArrowDown')) return;
+    const list = focusables();
+    if (!list.length) return;
+    const index = list.indexOf(target);
+    let next = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1
+      : e.key === 'ArrowDown' ? Math.min(list.length - 1, index + 1) : index - 1;
+    e.preventDefault();
+    if (next < 0) { if (!filter.hidden) filter.focus(); return; }
+    list[next].focus();
+    list[next].scrollIntoView({ block: 'nearest' });
+  });
+
   function drawPanel() {
+    const aside = $('aside');
+    const focused = document.activeElement as HTMLElement | null;
+    const key = focused && aside.contains(focused) ? focused.dataset.key : undefined;
+    const scroll = aside.scrollTop;
+    renderPanel();
+    if (state.panel === 'settings' || state.panel === 'shields') {
+      // Redraws (e.g. after the Widevine probe) must not leave the live RAM and blocked counters empty.
+      updateMemory();
+      const metric = document.querySelector<HTMLElement>('.metric');
+      if (metric) metric.textContent = active.blocked + ' blocked in this tab';
+    }
+    const opened = state.panel !== drawnPanel;
+    drawnPanel = state.panel;
+    if (!state.panel) return;
+    if (opened) {
+      aside.scrollTop = 0;
+      // Put keyboard focus in the panel so arrow keys and Escape work right away.
+      const first = !filter.hidden ? filter : focusables()[0];
+      first?.focus({ preventScroll: true });
+      return;
+    }
+    aside.scrollTop = scroll;
+    if (key) aside.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus({ preventScroll: true });
+  }
+
+  function renderPanel() {
     const panel = state.panel;
     $('aside').hidden = !panel;
-    if (!panel) return;
-    $('h2').textContent = panel === 'shields' ? 'Shields & memory' : panel[0].toUpperCase() + panel.slice(1);
+    if (!panel) { editing = ''; showClear = false; historyLimit = 150; return; }
+    const titles: Partial<Record<Panel, string>> = { shields: 'Shields & memory', passwords: 'Passwords & autofill', menu: 'Nyx' };
+    $('h2').textContent = titles[panel] ?? panel[0].toUpperCase() + panel.slice(1);
     const items = $('#items');
     items.replaceChildren();
+    items.dataset.panel = panel;
     filter.hidden = !['bookmarks', 'downloads', 'history'].includes(panel);
+    filter.placeholder = 'Search ' + panel;
     if (panel === 'menu') {
-      $('h2').textContent = 'Nyx';
       const open = (name: Panel) => () => send('panel', name);
       const run = (action: 'new' | 'private' | 'reopen') => () => { send('panel', null); send(action); };
       const entry = (label: string, click: () => void, keys = '') => {
         const b = button(label, click);
+        b.dataset.key = 'menu-' + label;
         if (keys) b.append(node('kbd', keys));
         return b;
       };
@@ -275,6 +469,13 @@
       const sleeping = node('span');
       sleeping.id = 'menu-sleeping';
       meta.replaceChildren(icon('moon'), node('span', 'Nyx RAM'), ram, node('span', '·'), sleeping, node('span', '', 'pressure'));
+      const zoom = node('div', '', 'menu-zoom');
+      const percent = state.zoom || 100;
+      const reset = textButton(percent + '%', () => send('zoom', 0), 'zoom-reset', 'zoom-value');
+      reset.title = 'Reset zoom (Ctrl+0)';
+      reset.setAttribute('aria-label', 'Zoom ' + percent + ' percent. Reset');
+      zoom.append(node('span', 'Zoom'), iconButton('Zoom out (Ctrl+−)', 'minus', () => send('zoom', -1), 'zoom-out'),
+        reset, iconButton('Zoom in (Ctrl++)', 'plus', () => send('zoom', 1), 'zoom-in'));
       items.append(meta,
         entry('New tab', run('new'), 'Ctrl+T'), entry('New window', () => { send('panel', null); send('newWindow'); }, 'Ctrl+N'),
         entry('New private window', run('private'), 'Ctrl+Shift+N'),
@@ -283,6 +484,7 @@
         entry(state.bookmarksBar ? 'Hide bookmarks bar' : 'Show bookmarks bar', () => send('bookmarksBar', !state.bookmarksBar), 'Ctrl+Shift+B'),
         entry('History', open('history'), 'Ctrl+H'), entry('Downloads', open('downloads'), 'Ctrl+J'),
         entry('Passwords & autofill', open('passwords')), entry('Extensions', open('extensions')), node('hr'),
+        zoom,
         entry('Find in page', () => { send('panel', null); send('find', true); }, 'Ctrl+F'),
         entry('Print…', () => { send('panel', null); send('print'); }, 'Ctrl+P'),
         entry('Developer tools', () => send('devtools'), 'F12'), node('hr'),
@@ -310,6 +512,7 @@
             send('extension', action, id);
         });
         b.disabled = manager.busy;
+        b.dataset.key = 'ext-' + action + '-' + id;
         return b;
       };
       const store = button('Browse Chrome Web Store', () => {
@@ -331,7 +534,7 @@
         info.setAttribute('role', 'status');
         items.append(info);
       }
-      if (!manager.entries.length) items.append(node('p', 'No extensions installed.'));
+      if (!manager.entries.length) items.append(empty('No extensions installed', 'Add one from the Chrome Web Store or load an unpacked folder.'));
       for (const e of manager.entries) {
         const card = node('div', '', 'memory-card extension-card');
         const actions = node('div', '', 'extension-actions');
@@ -348,7 +551,6 @@
       return;
     }
     if (panel === 'passwords') {
-      $('h2').textContent = 'Passwords & autofill';
       if (state.private) { items.append(node('p', 'Unavailable in private windows.')); return; }
       items.append(checkbox('Save and fill passwords', state.autofill, v => send('autofill', v)));
       if (!state.vault) items.append(node('p', 'Saving and filling require a sandboxed browser and an unlocked system keyring.'));
@@ -360,95 +562,274 @@
         const row = node('div', '', 'row');
         const fill = button('Fill', () => send('fill', site, name));
         fill.disabled = !state.vault || !state.autofill;
+        fill.dataset.key = 'fill-' + name;
         row.append(node('span', name || 'No username', 'item'), fill,
           button('Delete', () => { if (confirm('Delete this saved login?')) send('forget', site, name); }));
         items.append(row);
       }
       return;
     }
-    if (panel === 'shields' || panel === 'settings') {
-      if (panel === 'settings') {
-        items.append(button('Updates', () => send('panel', 'updates')), button('Extensions', () => send('panel', 'extensions')), node('h3', 'Security'),
-          node('p', 'Nyx requires sandboxed renderers, isolates site processes and blocks insecure connections outside loopback. These protections stay on when Shields is off.'));
-      }
-      if (panel === 'settings' && !state.private) {
-        items.append(node('h3', 'Widevine protected media'), node('p', state.widevine));
-        if (mediaStatus) items.append(node('p', mediaStatus));
-        items.append(node('h3', 'On startup and exit'),
-          checkbox('Continue where you left off', state.restoreSession, v => send('restoreSession', v)),
-          checkbox('Ask before closing a window with tabs', state.confirmClose, v => send('confirmClose', v)),
-          checkbox('Show bookmarks bar', state.bookmarksBar, v => send('bookmarksBar', v)),
-          node('h3', 'Privacy'),
-          checkbox('Save history', state.rememberHistory, v => send('rememberHistory', v)),
-          checkbox('Suggest history and bookmarks', state.suggestions, v => send('suggestions', v)),
-          checkbox('Save and fill passwords', state.autofill, v => send('autofill', v)));
-      }
-      const card = node('div', '', 'memory-card');
-      const row = node('div', '', 'memory-row');
-      const total = node('strong');
-      total.id = 'nyx-ram';
-      total.title = 'Total working set across all Nyx processes and windows';
-      row.append(node('span', 'Nyx RAM'), total, node('span', '', 'pressure'));
-      const actions = node('div', '', 'memory-row');
-      const sleeping = node('small');
-      sleeping.id = 'sleep-count';
-      const purge = button('Turbo RAM Purge', () => send('sleepIdle'));
-      purge.className = 'action-btn';
-      purge.title = 'Put eligible background tabs to sleep and clear the code cache';
-      const result = node('div', purgeResult);
-      result.id = 'purge-result';
-      result.setAttribute('role', 'status');
-      actions.append(sleeping, purge);
-      card.append(row, checkbox('Memory Saver', state.memorySaver, v => send('memorySaver', v)),
-        actions, result);
-      items.append(card);
-      if (/^https?:/.test(active.url)) {
-        items.append(node('h3', new URL(active.url).hostname), node('div', '', 'metric'));
-        const group = node('div', '', 'segments');
-        for (const mode of ['strict','standard','off'] as const) {
-          const b = button(mode[0].toUpperCase() + mode.slice(1), () => send('mode', mode));
-          b.classList.toggle('selected', state.mode === mode);
-          group.append(b);
-        }
-        items.append(group, node('p', 'Strict adds CNAME checks and YouTube ad filtering.'),
-          checkbox('Allowlist this site', state.mode === 'off', checked => send('mode', checked ? 'off' : 'strict')));
-      } else items.append(node('p', 'Open a website to change its Shields settings.'));
-      items.append(checkbox('Keep background audio alive', state.keepAlive, v => send('keepAlive', v)),
-        checkbox('Close to tray while playing', state.tray, v => send('tray', v)));
-      const engines = node('select');
-      for (const engine of ['DuckDuckGo','Google']) engines.append(new Option(engine, engine));
-      engines.value = state.engine;
-      engines.onchange = () => send('engine', engines.value as Engine);
-      const label = node('label', 'Search engine');
-      label.append(engines);
-      items.append(label);
+    if (panel === 'shields') {
+      items.append(memoryCard(), ...siteShields(),
+        toggle('Keep background audio alive', 'Stops sites from pausing media when the window is hidden.', state.keepAlive, v => send('keepAlive', v)),
+        toggle('Close to tray while playing', '', state.tray, v => send('tray', v)));
       return;
     }
-    const includes = (text: string) => text.toLowerCase().includes(filter.value.toLowerCase());
-    if (panel === 'downloads') {
-      for (const d of state.downloads.filter(d => includes(d.name))) {
-        const row = node('div', '', 'row');
-        const name = node('div', d.name, 'item');
-        const size = (v: number) => (v / 1048576).toFixed(1) + ' MB';
-        name.append(node('small', d.status + ' · ' + size(d.received) + (d.total > 0 ? ' / ' + size(d.total) : '')));
-        row.append(name);
-        if (d.status === 'completed') row.append(button('Show', () => send('reveal', d.id)));
-        if (d.status === 'progressing') row.append(button('Cancel', () => send('cancel', d.id)));
-        items.append(row);
-      }
-    } else {
-      if (panel === 'history' && state.history.length) items.append(button('Clear history', () => send('clear')));
-      for (const entry of state[panel].filter(e => includes(e.title + ' ' + e.url))) {
-        const row = node('div', '', 'row');
-        const open = button(entry.title, () => send('navigate', entry.url));
-        open.className = 'item';
-        open.append(node('small', entry.url));
-        row.append(open);
-        if (panel === 'bookmarks') row.append(button('Remove', () => send('remove', entry.url), 'close'));
+    if (panel === 'settings') { renderSettings(items); return; }
+    if (panel === 'downloads') { renderDownloads(items); return; }
+    if (panel === 'history') { renderHistory(items); return; }
+    if (panel === 'bookmarks') renderBookmarks(items);
+  }
+
+  const matches = (...text: string[]) => {
+    const term = filter.value.trim().toLowerCase();
+    return !term || text.some(t => t.toLowerCase().includes(term));
+  };
+
+  function renderSettings(items: HTMLElement) {
+    const nav = node('div', '', 'settings-nav');
+    nav.setAttribute('aria-label', 'Settings sections');
+    const sections: HTMLElement[] = [];
+    const add = (id: string, title: string, short: string, ...children: (Node | string)[]) => {
+      const section = settingsSection(id, title, ...children);
+      sections.push(section);
+      nav.append(textButton(short, () => section.scrollIntoView({ block: 'start', behavior: 'smooth' }), 'nav-' + id, 'chip'));
+    };
+    const memory = [memoryCard(),
+      toggle('Keep background audio alive', 'Stops sites from pausing media when the window is hidden.', state.keepAlive, v => send('keepAlive', v)),
+      toggle('Close to tray while playing', 'Music keeps playing from the tray after you close the window.', state.tray, v => send('tray', v))];
+    if (state.private) {
+      items.append(node('p', 'This is a private window. Changes here last until it closes; open a regular window to change saved settings.', 'note'));
+      add('search', 'Search', 'Search', engineSelect());
+      add('memory', 'Memory & performance', 'Memory', ...memory);
+      items.append(nav, ...sections);
+      return;
+    }
+    add('appearance', 'Appearance', 'Appearance',
+      toggle('Show bookmarks bar', 'Appears once you bookmark a page. Ctrl+Shift+B', state.bookmarksBar, v => send('bookmarksBar', v)));
+    add('startup', 'On startup and exit', 'Startup',
+      toggle('Continue where you left off', 'Reopens your tabs. Pages load only when you switch to them.', state.restoreSession, v => send('restoreSession', v)),
+      toggle('Ask before closing a window with tabs', '', state.confirmClose, v => send('confirmClose', v)));
+    add('search', 'Search and suggestions', 'Search', engineSelect(),
+      toggle('Suggest history and bookmarks', 'Suggestions come from this device only. Nothing you type is sent while typing.', state.suggestions, v => send('suggestions', v)));
+    const privacyActions = node('div', '', 'setting-actions');
+    privacyActions.append(
+      textButton('Clear browsing data…', () => { showClear = true; send('panel', 'history'); }, 'clear-data'),
+      textButton('Manage passwords', () => send('panel', 'passwords'), 'manage-passwords'));
+    add('privacy', 'Privacy and security', 'Privacy',
+      toggle('Save browsing history', 'Also used for new-tab tiles and their local previews.', state.rememberHistory, v => send('rememberHistory', v)),
+      toggle('Save and fill passwords', 'Encrypted with your system key store.', state.autofill, v => send('autofill', v)),
+      privacyActions,
+      node('p', 'Nyx requires sandboxed renderers, isolates site processes and blocks insecure connections outside loopback. These protections stay on when Shields is off.'));
+    const shieldsLink = textButton('Shields for this site…', () => send('panel', 'shields'), 'site-shields');
+    add('shields', 'Shields', 'Shields',
+      node('p', 'Shields block ads, trackers and cross-site tracking on every site. Strict is the default; you can lower it per site.'),
+      ...(/^https?:/.test(active.url) ? [node('div', '', 'metric')] : []), shieldsLink);
+    add('memory', 'Memory and performance', 'Memory', ...memory);
+    add('media', 'Protected media', 'Media', node('p', state.widevine), ...(mediaStatus ? [node('p', mediaStatus)] : []));
+    const more = node('div', '', 'setting-actions');
+    more.append(textButton('Extensions', () => send('panel', 'extensions'), 'go-extensions'),
+      textButton('Updates', () => send('panel', 'updates'), 'go-updates'));
+    add('about', 'About Nyx', 'About',
+      node('strong', 'Nyx Browser ' + state.version, 'version'),
+      node('p', 'Nyx sends no telemetry or usage data. Previews, history and bookmarks stay on this device.'), more);
+    items.append(nav, ...sections);
+  }
+
+  function renderHistory(items: HTMLElement) {
+    if (state.private) { items.append(empty('Private windows don’t save history', 'Pages you visit here are forgotten when the window closes.')); return; }
+    const bar = node('div', '', 'panel-actions');
+    bar.append(textButton(showClear ? 'Hide clear options' : 'Clear browsing data…', () => { showClear = !showClear; drawPanel(); }, 'toggle-clear'));
+    items.append(bar);
+    if (showClear) items.append(clearCard());
+    if (!state.rememberHistory) items.append(node('p', 'Saving history is off. Turn on “Save browsing history” in Settings to keep new visits.', 'note'));
+    let shown = 0;
+    let hidden = 0;
+    for (const group of state.history) {
+      const entries = group.entries.filter(e => matches(e.title, e.url));
+      if (!entries.length) continue;
+      if (shown >= historyLimit) { hidden += entries.length; continue; }
+      const heading = node('h3', group.label, 'day');
+      items.append(heading);
+      for (const entry of entries) {
+        if (shown >= historyLimit) { hidden++; continue; }
+        shown++;
+        const row = node('div', '', 'row history-row');
+        const open = button(entry.title || entry.url, () => send('navigate', entry.url));
+        open.className = 'item entry';
+        open.dataset.key = 'open-' + entry.url;
+        open.title = entry.title + '\n' + entry.url;
+        open.onauxclick = e => { if (e.button === 1) { e.preventDefault(); send('openTab', entry.url); } };
+        open.onmousedown = e => { if (e.button === 1) e.preventDefault(); };
+        open.onclick = e => { e.stopPropagation(); send(e.ctrlKey || e.metaKey ? 'openTab' : 'navigate', entry.url); };
+        const text = node('span', '', 'entry-text');
+        text.append(node('strong', entry.title || hostOf(entry.url)), node('small', hostOf(entry.url)));
+        const time = node('small', entry.time
+          ? new Date(entry.time).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '', 'time');
+        open.replaceChildren(time, siteGlyph(entry), text);
+        row.append(open, iconButton('Remove from history', 'trash', () => send('forgetVisit', entry.url), 'forget-' + entry.url));
         items.append(row);
       }
     }
-    if (!items.querySelector('.row')) items.append(node('p', filter.value ? 'No results' : 'No ' + panel + ' yet'));
+    if (hidden) items.append(textButton('Show ' + Math.min(hidden, 150) + ' more', () => { historyLimit += 150; drawPanel(); }, 'more', 'more-btn'));
+    if (!shown) items.append(filter.value ? empty('No matching history', 'Try a different word or site name.')
+      : empty('No history yet', 'Sites you visit will show up here, grouped by day.'));
+  }
+
+  function clearCard() {
+    const card = node('div', '', 'memory-card clear-card');
+    card.setAttribute('role', 'group');
+    card.setAttribute('aria-label', 'Clear browsing data');
+    const range = node('select');
+    for (const [value, label] of [['hour', 'Last hour'], ['day', 'Last 24 hours'], ['week', 'Last 7 days'], ['all', 'All time']])
+      range.append(new Option(label, value));
+    range.value = clearChoice.range;
+    range.onchange = () => { clearChoice.range = range.value as ClearRange; };
+    const rangeRow = node('label', '', 'setting');
+    rangeRow.append(node('span', 'Time range'), range);
+    const actions = node('div', '', 'setting-actions');
+    const go = textButton('Clear data', () => {
+      if (clearChoice.cookies && !confirm('Clear all cookies? You will be signed out of most sites.')) return;
+      send('clearData', { ...clearChoice });
+      showClear = false;
+      drawPanel();
+    }, 'clear-go', 'primary-btn');
+    actions.append(textButton('Cancel', () => { showClear = false; drawPanel(); }, 'clear-cancel', 'quiet-btn'), go);
+    card.append(node('strong', 'Clear browsing data'), rangeRow,
+      toggle('Browsing history', 'Visits in the time range and their new-tab previews.', clearChoice.history, v => { clearChoice.history = v; }),
+      toggle('Cached images and files', 'All time. Frees disk space; some sites load slower next time.', clearChoice.cache, v => { clearChoice.cache = v; }),
+      toggle('Cookies', 'All time. Signs you out of most sites. Extension data is kept.', clearChoice.cookies, v => { clearChoice.cookies = v; }),
+      actions);
+    return card;
+  }
+
+  function renderDownloads(items: HTMLElement) {
+    const bar = node('div', '', 'panel-actions');
+    bar.append(textButton('Open downloads folder', () => send('downloadsFolder'), 'folder'));
+    if (state.downloads.some(d => d.status !== 'progressing'))
+      bar.append(textButton('Clear list', () => send('clearDownloads'), 'clear-list', 'quiet-btn'));
+    items.append(bar);
+    let shown = 0;
+    for (const d of state.downloads.filter(d => matches(d.name))) {
+      shown++;
+      const row = node('div', '', 'row download-row');
+      row.dataset.status = d.status;
+      const ext = (/\.([a-z0-9]{1,4})$/i.exec(d.name)?.[1] ?? 'file').toUpperCase();
+      const info = node('div', '', 'download-info');
+      const missing = d.status === 'completed' && d.exists === false;
+      const percent = d.total > 0 ? Math.min(100, Math.floor(d.received / d.total * 100)) : -1;
+      const status = d.status === 'progressing'
+        ? (d.paused ? 'Paused · ' : '') + formatSize(d.received) + (d.total > 0 ? ' of ' + formatSize(d.total) + ' · ' + percent + '%' : '')
+        : d.status === 'completed' ? (missing ? 'Deleted' : formatSize(d.total || d.received))
+        : d.status === 'cancelled' ? 'Cancelled' : 'Failed';
+      const name = node('strong', d.name);
+      name.title = d.name;
+      info.append(name, node('small', status));
+      if (d.status === 'progressing') {
+        const bar = node('progress');
+        bar.max = 100;
+        if (percent >= 0) bar.value = percent;
+        bar.setAttribute('aria-label', 'Downloading ' + d.name);
+        info.append(bar);
+      }
+      const kind = node('span', ext.slice(0, 4), 'file-kind');
+      if (d.status === 'completed' && !missing) {
+        const open = button(d.name, () => send('download', 'open', d.id));
+        open.className = 'item entry';
+        open.title = 'Open ' + d.name;
+        open.dataset.key = 'open-' + d.id;
+        open.replaceChildren(kind, info);
+        row.append(open, iconButton('Show in folder', 'folder', () => send('download', 'reveal', d.id), 'reveal-' + d.id));
+      } else {
+        const body = node('div', '', 'item entry');
+        body.append(kind, info);
+        row.append(body);
+      }
+      if (d.status === 'progressing') {
+        row.append(d.paused
+          ? iconButton('Resume', 'play', () => send('download', 'resume', d.id), 'resume-' + d.id)
+          : iconButton('Pause', 'pause', () => send('download', 'pause', d.id), 'pause-' + d.id),
+        iconButton('Cancel', 'close', () => send('download', 'cancel', d.id), 'cancel-' + d.id));
+      } else {
+        if (d.retry) row.append(iconButton('Retry', 'reload', () => send('download', 'retry', d.id), 'retry-' + d.id));
+        row.append(iconButton('Remove from list', 'close', () => send('download', 'remove', d.id), 'remove-' + d.id));
+      }
+      items.append(row);
+    }
+    if (!shown) items.append(filter.value ? empty('No matching downloads') : empty('No downloads yet', 'Files you download in this session appear here.'));
+  }
+
+  function renderBookmarks(items: HTMLElement) {
+    if (/^https?:\/\//.test(active.url) && !state.bookmarks.some(e => e.url === active.url)) {
+      const bar = node('div', '', 'panel-actions');
+      const add = textButton('Bookmark this tab', () => send('bookmark'), 'add-bookmark');
+      add.prepend(icon('star'));
+      bar.append(add);
+      items.append(bar);
+    }
+    // Same order as the bookmarks bar.
+    const ordered = [...state.bookmarks].reverse();
+    let shown = 0;
+    ordered.forEach((entry, index) => {
+      if (!matches(entry.title, entry.url)) return;
+      shown++;
+      const row = node('div', '', 'row bookmark-row');
+      if (editing === entry.url) {
+        const form = node('div', '', 'edit-form');
+        const title = node('input');
+        title.value = entry.title;
+        title.setAttribute('aria-label', 'Bookmark name');
+        title.placeholder = 'Name';
+        const address = node('input');
+        address.value = entry.url;
+        address.setAttribute('aria-label', 'Bookmark address');
+        address.placeholder = 'https://';
+        address.spellcheck = false;
+        const save = () => {
+          const value = address.value.trim();
+          let ok = false;
+          try { ok = /^https?:$/.test(new URL(value).protocol); } catch { /* invalid */ }
+          if (!ok) { editError = 'Enter a full http:// or https:// address.'; drawPanel(); return; }
+          if (value !== entry.url && state.bookmarks.some(e => e.url === value)) { editError = 'That address is already bookmarked.'; drawPanel(); return; }
+          editing = ''; editError = '';
+          send('editBookmark', entry.url, { title: title.value, url: value });
+          drawPanel();
+        };
+        for (const input of [title, address]) input.onkeydown = e => { if (e.key === 'Enter') save(); };
+        const actions = node('div', '', 'setting-actions');
+        actions.append(textButton('Cancel', () => { editing = ''; editError = ''; drawPanel(); }, 'edit-cancel', 'quiet-btn'),
+          textButton('Save', save, 'edit-save', 'primary-btn'));
+        form.append(title, address);
+        if (editError) { const error = node('small', editError, 'form-error'); error.setAttribute('role', 'alert'); form.append(error); }
+        form.append(actions);
+        row.append(form);
+        items.append(row);
+        requestAnimationFrame(() => { if (document.activeElement === document.body || !$('aside').contains(document.activeElement)) title.focus(); });
+        return;
+      }
+      const open = button(entry.title || entry.url, () => send('navigate', entry.url));
+      open.className = 'item entry';
+      open.dataset.key = 'open-' + entry.url;
+      open.title = entry.title + '\n' + entry.url;
+      open.onclick = e => { e.stopPropagation(); send(e.ctrlKey || e.metaKey ? 'openTab' : 'navigate', entry.url); };
+      open.onauxclick = e => { if (e.button === 1) { e.preventDefault(); send('openTab', entry.url); } };
+      open.onmousedown = e => { if (e.button === 1) e.preventDefault(); };
+      open.oncontextmenu = e => { e.preventDefault(); send('bookmarkMenu', entry.url, { x: e.clientX, y: e.clientY }); };
+      const text = node('span', '', 'entry-text');
+      text.append(node('strong', entry.title || hostOf(entry.url)), node('small', entry.url.replace(/^https:\/\//, '')));
+      open.replaceChildren(siteGlyph(entry), text);
+      const up = iconButton('Move up', 'up', () => send('moveBookmark', entry.url, 'earlier'), 'up-' + entry.url);
+      up.disabled = index === 0;
+      const down = iconButton('Move down', 'down', () => send('moveBookmark', entry.url, 'later'), 'down-' + entry.url);
+      down.disabled = index === ordered.length - 1;
+      row.append(open,
+        iconButton('Edit', 'edit', () => { editing = entry.url; editError = ''; drawPanel(); }, 'edit-' + entry.url),
+        up, down,
+        iconButton('Delete bookmark', 'trash', () => send('remove', entry.url), 'remove-' + entry.url));
+      items.append(row);
+    });
+    if (!shown) items.append(filter.value ? empty('No matching bookmarks')
+      : empty('No bookmarks yet', 'Click the star in the address bar or press Ctrl+D to bookmark a page.'));
   }
 
   filter.oninput = drawPanel;
@@ -518,12 +899,14 @@
       catch { $('#error-host').textContent = ''; }
       $('#reason').textContent = failure.advice;
       $('#error-code').textContent = failure.code;
+      drawFailureTips(failure);
       btn('leave-error').textContent = active.back ? 'Go back' : 'New tab';
     }
     $('#security').replaceChildren(icon(active.url.startsWith('https:') && !active.loading && !active.error ? 'lock' : 'search'));
     btn('add-listing').hidden = !state.listing;
     btn('add-listing').textContent = state.listing?.installed ? 'Manage extension' : 'Add to Nyx';
     btn('add-listing').disabled = !!state.extensions?.busy;
+    drawZoom();
     btn('extensions').hidden = state.private;
     const hasUpdate = state.updates?.status === 'available' || state.updates?.status === 'ready';
     btn('menu').classList.toggle('has-update', hasUpdate);
@@ -561,10 +944,11 @@
     $('#finder').hidden = !state.find;
     $('#matches').textContent = state.matches;
     if (finding) { query.value = ''; query.focus(); }
-    const panelKey = JSON.stringify([state.panel, state.panel === 'menu' ? state.bookmarksBar : state.panel === 'passwords'
+    const panelKey = JSON.stringify([state.panel, state.panel === 'menu' ? [state.bookmarksBar, state.zoom]
+      : state.panel === 'bookmarks' ? [state.bookmarks, active.url] : state.panel === 'passwords'
       ? [state.loginSite, state.accounts, state.vault, state.autofill]
       : state.panel === 'settings' || state.panel === 'shields'
-      ? [state.widevine, active.url, state.mode, state.restoreSession, state.confirmClose, state.bookmarksBar, state.keepAlive, state.tray, state.memorySaver, state.engine, state.suggestions, state.rememberHistory, state.autofill]
+      ? [state.widevine, state.version, active.url, state.mode, state.restoreSession, state.confirmClose, state.bookmarksBar, state.keepAlive, state.tray, state.memorySaver, state.engine, state.suggestions, state.rememberHistory, state.autofill]
       : state.panel === 'extensions' ? [state.extensions, state.listing] : state.panel && state[state.panel]]);
     const panelChanged = panelKey !== lastPanel;
     if (panelChanged) {

@@ -25,7 +25,21 @@ interface TabInfo extends Entry {
   back: boolean; forward: boolean; blocked: number; error: string; sleeping: boolean;
 }
 interface MediaState { playing: boolean; title: string; artist: string }
-interface DownloadInfo { id: number; name: string; received: number; total: number; status: string }
+interface DownloadInfo {
+  id: number; name: string; received: number; total: number; status: string;
+  /** Set for in-progress downloads the user paused. */
+  paused?: boolean;
+  /** The finished file can still be opened or shown in its folder. */
+  exists?: boolean;
+  /** A cancelled or interrupted HTTPS download can be started again. */
+  retry?: boolean;
+}
+/** A history visit; `time` is a local epoch-ms stamp (absent on visits saved before Nyx 0.4.1). */
+interface HistoryEntry extends Entry { time?: number }
+interface HistoryGroup { label: string; entries: HistoryEntry[] }
+type ClearRange = 'hour' | 'day' | 'week' | 'all';
+interface ClearDataOptions { range: ClearRange; history: boolean; cache: boolean; cookies: boolean }
+type DownloadCommand = 'open' | 'reveal' | 'cancel' | 'pause' | 'resume' | 'retry' | 'remove';
 interface MemoryReport {
   tier: 'normal' | 'moderate' | 'critical';
   totalMB: number | null;
@@ -35,15 +49,19 @@ interface BrowserState {
   widevine: string; updates?: UpdatePanel;
   listing?: { id: string; installed: boolean };
   extensions?: ExtensionPanel; extensionActions?: ExtensionActionInfo[];
-  failure?: { title: string; advice: string; icon: string; code: string };
+  failure?: { title: string; advice: string; icon: string; code: string; tips?: string[] };
   suggestions: boolean; rememberHistory: boolean; autofill: boolean;
   loginSite: string; accounts: string[]; vault: boolean;
   tabs: TabInfo[]; active: number; private: boolean; panel: Panel | null;
   find: boolean; matches: string; mode: Mode; keepAlive: boolean; tray: boolean;
   memorySaver: boolean; sleepingCount: number; engine: Engine;
-  player?: MediaState & { id: number }; bookmarks: Entry[]; history: Entry[]; downloads: DownloadInfo[];
+  player?: MediaState & { id: number }; bookmarks: Entry[]; history: HistoryGroup[]; downloads: DownloadInfo[];
   bookmarksBar: boolean; bookmarksBarVisible: boolean; confirmClose: boolean; restoreSession: boolean;
   downloadCount: number; downloading: number;
+  /** App version for Settings > About. */
+  version: string;
+  /** Page zoom of the active tab in percent (100 = default). */
+  zoom: number;
 }
 interface Actions {
   update: [UpdateAction]; autoUpdate: [boolean];
@@ -58,7 +76,12 @@ interface Actions {
   panel: [Panel | null]; mode: [Mode]; keepAlive: [boolean]; tray: [boolean];
   memorySaver: [boolean]; sleepIdle: []; engine: [Engine];
   find: [boolean]; search: [string, boolean, boolean]; media: [MediaCommand];
-  cancel: [number]; reveal: [number]; ready: []; toolbarReady: []; mediaProbe: ['L1' | 'L3' | 'unavailable' | boolean];
+  cancel: [number]; reveal: [number];
+  download: [DownloadCommand, number]; clearDownloads: []; downloadsFolder: [];
+  forgetVisit: [string]; clearData: [ClearDataOptions];
+  editBookmark: [string, { title: string; url: string }]; moveBookmark: [string, 'earlier' | 'later'];
+  zoom: [-1 | 0 | 1];
+  ready: []; toolbarReady: []; mediaProbe: ['L1' | 'L3' | 'unavailable' | boolean];
 }
 interface Window {
   nyxChrome: {

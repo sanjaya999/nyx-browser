@@ -1,11 +1,17 @@
 import { formatWidevineProbe } from './widevine';
 import { listingId } from './web-store';
 import { loginOrigin, readLogin, saveLogin, vaultAvailable } from './logins';
-import { app, clipboard, dialog, ipcMain, Menu } from 'electron';
+import { app, clipboard, dialog, ipcMain, Menu, shell } from 'electron';
+import { thumbnailKey } from './thumbnails';
 import { webURL } from './security';
 import type { Browser } from './browser-window';
 import { isMode } from './storage';
 import { hostname } from './url';
+import { editBookmark, moveBookmark } from './bookmarks';
+import { clearDataOptions, clearHistoryRange } from './history';
+
+const DOWNLOAD_COMMANDS: readonly DownloadCommand[] = ['open', 'reveal', 'cancel', 'pause', 'resume', 'retry', 'remove'];
+
 
 export function installIPC(windows: Set<Browser>) {
   ipcMain.on('nyx:renderer-security', (event, sandboxed, isolated) => {
@@ -196,7 +202,7 @@ export function installIPC(windows: Set<Browser>) {
         p.save();
         if (action === 'bookmarksBar') t.layout();
         break;
-      case 'bookmark': t.toggleBookmark(); break;
+      case 'bookmark': browser.toggleBookmark(); break;
       case 'remove': p.bookmarks = p.bookmarks.filter(e => e.url !== arg); p.save(); t.layout(); break;
       case 'clear': p.history = []; p.thumbnails.clear(); p.save(); break;
       case 'panel':
@@ -242,6 +248,56 @@ export function installIPC(windows: Set<Browser>) {
         break;
       case 'media': if (['toggle', 'next', 'previous'].includes(arg)) t.control(arg); break;
       case 'cancel': if (validId) browser.downloads.cancel(arg); break;
+      case 'download':
+        if (!DOWNLOAD_COMMANDS.includes(arg) || !Number.isSafeInteger(forward) || forward <= 0) return;
+        if (!browser.downloads.run(arg, forward) && (arg === 'open' || arg === 'reveal'))
+          browser.toast('That file was moved or deleted');
+        break;
+      case 'clearDownloads': browser.downloads.clearFinished(); break;
+      case 'downloadsFolder': void shell.openPath(app.getPath('downloads')).catch(() => {}); return;
+      case 'forgetVisit':
+        if (browser.incognito || typeof arg !== 'string' || arg.length > 32768) return;
+        if (p.forgetVisit(arg) && !p.history.some(e => thumbnailKey(e.url) === thumbnailKey(arg)))
+          p.thumbnails.forget([thumbnailKey(arg)]);
+        break;
+      case 'clearData': {
+        const options = clearDataOptions(arg);
+        if (!options || browser.incognito || t.panel !== 'history') return;
+        const done: string[] = [];
+        if (options.history) {
+          const { kept, removed, forgottenSites } = clearHistoryRange(p.history, options.range);
+          p.history = kept;
+          if (options.range === 'all') p.thumbnails.clear();
+          else p.thumbnails.forget(forgottenSites);
+          p.save();
+          done.push(removed === 1 ? '1 visit' : removed + ' visits');
+        }
+        const ses = browser.session;
+        const work: Promise<unknown>[] = [];
+        if (options.cache) { work.push(ses.clearCache()); done.push('cached files'); }
+        // Cookies only; extension and site storage stay, so extensions keep their settings.
+        if (options.cookies) { work.push(ses.clearStorageData({ storages: ['cookies'] })); done.push('cookies'); }
+        void Promise.allSettled(work).then(() => {
+          if (!browser.win.isDestroyed()) browser.toast(done.length ? 'Cleared ' + done.join(', ') : 'Nothing to clear');
+        });
+        break;
+      }
+      case 'editBookmark': {
+        const next = typeof arg === 'string' ? editBookmark(p.bookmarks, arg, forward) : undefined;
+        if (!next) return;
+        p.bookmarks = next;
+        p.save();
+        break;
+      }
+      case 'moveBookmark': {
+        const next = typeof arg === 'string' && (forward === 'earlier' || forward === 'later')
+          ? moveBookmark(p.bookmarks, arg, forward) : undefined;
+        if (!next) return;
+        p.bookmarks = next;
+        p.save();
+        break;
+      }
+      case 'zoom': if (arg === -1 || arg === 0 || arg === 1) browser.zoom(arg); break;
       case 'reveal': if (validId) browser.downloads.reveal(arg); break;
       default: return;
     }

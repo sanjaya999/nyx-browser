@@ -50,6 +50,13 @@ export class Thumbnails {
     this.schedule();
   }
 
+  /** Forget previews for the given sites (hostnames without "www."). */
+  forget(sites: Iterable<string>) {
+    let changed = false;
+    for (const site of sites) changed = this.items.delete(site) || changed;
+    if (changed) this.schedule();
+  }
+
   clear() {
     this.items.clear();
     this.schedule();

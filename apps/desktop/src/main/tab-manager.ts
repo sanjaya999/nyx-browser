@@ -65,6 +65,8 @@ export class TabManager {
   find = false;
   matches = '';
   extensionEvents?: TabExtensionEvents;
+  /** Handles links between Nyx's own pages (e.g. removing a new-tab tile). Returns true when handled. */
+  internalLink?: (wc: WebContents, url: string) => boolean;
   private closed: string[] = [];
   private wcToTab = new Map<number, number>();
   private nextId = 1;
@@ -241,6 +243,7 @@ export class TabManager {
     });
     const navigable = (url: string) => !!webURL(url) || isSafeViewSourceURL(url);
     wc.on('will-navigate', e => {
+      if (this.internalLink?.(wc, e.url)) { e.preventDefault(); return; }
       if (!navigable(e.url)) e.preventDefault();
     });
     wc.on('will-redirect', e => {

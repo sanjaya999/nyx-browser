@@ -23,14 +23,15 @@ describe('local browser data', () => {
       p.recordVisit(entry);
       p.recordVisit(entry);
       p.recordVisit({ url: 'https://user:secret@example.org', title: 'Secret' });
-      expect(p.history).toEqual([entry]);
-      expect(p.suggest('TWO WORDS')).toEqual([entry]);
+      const visit = { ...entry, time: expect.any(Number) };
+      expect(p.history).toEqual([visit]);
+      expect(p.suggest('TWO WORDS')).toEqual([visit]);
       p.settings.suggestions = false;
       p.settings.rememberHistory = false;
       p.save();
       const restored = new Storage(dir);
       restored.recordVisit({ url: 'https://example.org/', title: 'Other' });
-      expect(restored.history).toEqual([entry]);
+      expect(restored.history).toEqual([visit]);
       expect(restored.suggest('')).toEqual([]);
       const privateStore = new Storage();
       privateStore.recordVisit(entry);

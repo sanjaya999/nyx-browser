@@ -58,7 +58,7 @@ describe('profile', () => {
       expect(store.history).toEqual(history.slice(0, 1000));
       const visit = { title: 'Latest', url: 'https://example.com/' };
       store.recordVisit(visit);
-      expect(store.history).toEqual([visit, ...history.slice(0, 999)]);
+      expect(store.history).toEqual([{ ...visit, time: expect.any(Number) }, ...history.slice(0, 999)]);
       expect(JSON.parse(readFileSync(file, 'utf8')).history).toEqual(store.history);
     } finally {
       rmSync(dir, { recursive: true, force: true });
