@@ -85,6 +85,18 @@
 
   // Tell the app when a login form shows up so it can offer saved logins.
   var offered = false;
+  var filling = false;
+  document.addEventListener('focusin', function (e) {
+    var el = e.target;
+    if (filling || !el || el.tagName !== 'INPUT') return;
+    if (el.type === 'password' || el.autocomplete === 'username' || el.type === 'email') {
+      offered = false;
+      checkForm();
+    }
+  }, true);
+  window.addEventListener('nyx-request-fill', function () {
+    send({ type: 'login-form' });
+  });
   function checkForm() {
     if (offered) return;
     var pw = passwordFields()[0];
@@ -122,8 +134,11 @@
     if (!msg || msg.type !== 'fill') return;
     var pw = passwordFields()[0];
     var user = usernameFieldFor(pw);
-    if (user && msg.username) setValue(user, msg.username);
-    if (pw && msg.password) setValue(pw, msg.password);
+    filling = true;
+    try {
+      if (user && msg.username) setValue(user, msg.username);
+      if (pw && msg.password && pw.autocomplete !== 'new-password') setValue(pw, msg.password);
+    } finally { filling = false; }
     lastSent = (msg.username || '') + '\u0000' + (msg.password || '');
   };
 })();

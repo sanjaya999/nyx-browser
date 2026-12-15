@@ -1,6 +1,9 @@
 package com.nyx.browser.ui
 
 import android.Manifest
+import android.webkit.WebView
+import android.widget.TextView
+import androidx.core.widget.doAfterTextChanged
 import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipDescription
@@ -111,6 +114,7 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
     }
 
     override fun onDestroy() {
+        if (debugging) WebView.setWebContentsDebuggingEnabled(false)
         stateJob?.cancel()
         uiScope.cancel()
         app.tabManager.onFullscreenEnter = null
@@ -164,7 +168,41 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
         ViewCompat.requestApplyInsets(binding.root)
     }
 
+    private var debugging = false
+
+    private fun updateSuggestions(query: String) {
+        val list = binding.suggestions
+        list.removeAllViews()
+        if (binding.etOmnibox.hasFocus()) {
+            val density = resources.displayMetrics.density
+            val count = if (resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) 2 else 4
+            app.browserPrefs.suggestions(query).take(count).forEach { page ->
+                list.addView(TextView(this).apply {
+                    text = "${page.title.take(64)}\n${page.url}"
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(ContextCompat.getColor(context, R.color.nyx_text_primary))
+                    val pad = (8 * density).toInt()
+                    setPadding(2 * pad, pad, 2 * pad, pad)
+                    setOnClickListener {
+                        binding.etOmnibox.clearFocus()
+                        hideKeyboard(binding.etOmnibox)
+                        app.tabManager.loadInputInActiveTab(page.url)
+                    }
+                })
+            }
+        }
+        list.visibility = if (list.childCount == 0) View.GONE else View.VISIBLE
+    }
+
     private fun setupControls() {
+        binding.etOmnibox.setOnFocusChangeListener { _, focused ->
+            updateSuggestions("")
+            if (!focused) binding.etOmnibox.setText(app.tabManager.getActiveTab()?.url.orEmpty())
+        }
+        binding.etOmnibox.doAfterTextChanged {
+            if (binding.etOmnibox.hasFocus()) updateSuggestions(it.toString())
+        }
         binding.etOmnibox.setOnEditorActionListener { v, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH) {
                 val query = v.text?.toString().orEmpty()
@@ -234,6 +272,10 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
     private fun setupBackNavigation() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (binding.etOmnibox.hasFocus()) {
+                    binding.etOmnibox.clearFocus()
+                    return
+                }
                 if (customFullscreenView != null) {
                     exitFullscreen()
                     return
@@ -256,8 +298,11 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
         val url = tab?.url.orEmpty()
         val isWebPage = url.startsWith("http://") || url.startsWith("https://")
         val prefs = app.browserPrefs
+        binding.etOmnibox.clearFocus()
         val popup = PopupMenu(this, anchor)
         val menu = popup.menu
+        menu.add(0, MENU_SETTINGS, 0, "Settings")
+        menu.add(0, MENU_FILL, 0, "Fill saved login")
         if (isWebPage) {
             menu.add(0, MENU_BOOKMARK, 0, if (prefs.isBookmarked(url)) R.string.menu_remove_bookmark else R.string.menu_add_bookmark)
         }
@@ -269,6 +314,16 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
         menu.add(0, MENU_SHIELDS, 6, R.string.menu_shields)
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
+                MENU_SETTINGS -> showSettings()
+                MENU_FILL -> {
+                    val origin = PasswordStore.originOf(url)
+                    when {
+                        !prefs.autofillEnabled -> showSettings()
+                        origin == null -> toast("Open an HTTPS login page first")
+                        !app.passwordStore.hasLoginsFor(origin) -> toast("No saved login for $origin. Sign in and choose Save first.")
+                        else -> tab?.webView?.evaluateJavascript("window.dispatchEvent(new Event('nyx-request-fill'))", null)
+                    }
+                }
                 MENU_BOOKMARK -> {
                     val added = prefs.toggleBookmark(url, tab?.title.orEmpty())
                     toast(if (added) R.string.bookmark_added else R.string.bookmark_removed)
@@ -283,6 +338,43 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
             true
         }
         popup.show()
+    }
+
+    private fun showSettings() {
+        val prefs = app.browserPrefs
+        val options = arrayOf("Save passwords and offer autofill", "Save browsing and search history",
+            "Suggest local history and bookmarks", "Developer tools · WebView debugging")
+        val checked = booleanArrayOf(prefs.autofillEnabled, prefs.historyEnabled, prefs.suggestionsEnabled, debugging)
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Settings")
+            .setMultiChoiceItems(options, checked) { dialog, index, enabled ->
+                when (index) {
+                    0 -> {
+                        prefs.autofillEnabled = enabled
+                        if (!enabled) fillSnackbar?.dismiss()
+                    }
+                    1 -> prefs.historyEnabled = enabled
+                    2 -> prefs.suggestionsEnabled = enabled
+                    3 -> {
+                        dialog.dismiss()
+                        if (!enabled) {
+                            WebView.setWebContentsDebuggingEnabled(false)
+                            debugging = false
+                        } else {
+                            MaterialAlertDialogBuilder(this)
+                                .setTitle("Enable developer tools?")
+                                .setMessage("A connected computer with Android debugging access can read and change all open pages. Use only a trusted computer. Open chrome://inspect on that computer. Turn this off when finished.")
+                                .setPositiveButton("Enable") { _, _ ->
+                                    WebView.setWebContentsDebuggingEnabled(true)
+                                    debugging = true
+                                }
+                                .setNegativeButton("Cancel", null).show()
+                        }
+                    }
+                }
+            }
+            .setNeutralButton("Search engine") { _, _ -> chooseSearchEngine() }
+            .setPositiveButton(R.string.close, null).show()
     }
 
     private fun showSavedPages(bookmarks: Boolean) {
@@ -464,13 +556,13 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
     private fun withDeviceUnlock(action: () -> Unit) {
         val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
         if (!keyguard.isDeviceSecure) {
-            action()
+            toast("Set a screen lock to view or copy passwords")
             return
         }
         val intent = keyguard.createConfirmDeviceCredentialIntent(
             getString(R.string.passwords_title),
             getString(R.string.password_unlock_reason)
-        ) ?: run { action(); return }
+        ) ?: run { toast("Device unlock unavailable"); return }
         pendingReveal = action
         confirmCredentialLauncher.launch(intent)
     }
@@ -676,6 +768,8 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
 
     companion object {
         const val EXTRA_FOCUS_TAB_ID = "extra_focus_tab_id"
+        private const val MENU_SETTINGS = 8
+        private const val MENU_FILL = 9
         private const val MENU_BOOKMARK = 1
         private const val MENU_BOOKMARKS = 2
         private const val MENU_HISTORY = 3

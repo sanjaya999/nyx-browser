@@ -41,6 +41,18 @@ class BrowserPrefs(context: Context) {
             prefs.edit().putString(KEY_ENGINE, value.name).apply()
         }
 
+    var suggestionsEnabled: Boolean
+        get() = prefs.getBoolean("suggestions", true)
+        set(value) { prefs.edit().putBoolean("suggestions", value).apply() }
+
+    var autofillEnabled: Boolean
+        get() = prefs.getBoolean("autofill", true)
+        set(value) { prefs.edit().putBoolean("autofill", value).apply() }
+
+    var historyEnabled: Boolean
+        get() = prefs.getBoolean("history_enabled", true)
+        set(value) { prefs.edit().putBoolean("history_enabled", value).apply() }
+
     // ---- Bookmarks -------------------------------------------------------
 
     fun bookmarks(): List<SavedPage> = synchronized(lock) { loadBookmarks().toList() }
@@ -72,6 +84,7 @@ class BrowserPrefs(context: Context) {
     fun history(): List<SavedPage> = synchronized(lock) { loadHistory().toList() }
 
     fun recordVisit(url: String, title: String) {
+        if (!historyEnabled || runCatching { android.net.Uri.parse(url).userInfo }.getOrNull() != null) return
         if (!url.startsWith("http://") && !url.startsWith("https://")) return
         synchronized(lock) {
             val list = loadHistory()
@@ -90,6 +103,11 @@ class BrowserPrefs(context: Context) {
     fun clearHistory() = synchronized(lock) {
         loadHistory().clear()
         prefs.edit().remove(KEY_HISTORY).apply()
+    }
+
+    fun suggestions(input: String): List<SavedPage> {
+        if (!suggestionsEnabled) return emptyList()
+        return matchingPages(bookmarks() + history(), input)
     }
 
     // ---- Storage ---------------------------------------------------------
@@ -114,6 +132,13 @@ class BrowserPrefs(context: Context) {
     }
 
     companion object {
+        fun matchingPages(pages: List<SavedPage>, input: String): List<SavedPage> {
+            val query = input.trim()
+            return pages.asSequence().distinctBy { it.url }.filter {
+                it.title.contains(query, true) || it.url.contains(query, true)
+            }.sortedByDescending { it.time }.take(5).toList()
+        }
+
         private const val KEY_ENGINE = "search_engine"
         private const val KEY_BOOKMARKS = "bookmarks_v1"
         private const val KEY_HISTORY = "history_v1"

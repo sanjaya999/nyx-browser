@@ -99,6 +99,14 @@
             </LinearLayout>
         </LinearLayout>
 
+        <LinearLayout
+            android:id="@+id/suggestions"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:background="@color/nyx_surface"
+            android:visibility="gone" />
+
         <!-- Page Loading Progress Bar -->
         <ProgressBar
             android:id="@+id/progressBar"

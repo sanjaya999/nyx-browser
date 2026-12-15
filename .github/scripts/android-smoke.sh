@@ -17,9 +17,18 @@ sleep 25
 adb exec-out screencap -p > smoke/youtube.png
 # Open the ⋮ menu (bottom-right of the bottom bar) and capture it.
 read -r W H < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -n1 | tr 'x' ' ')
-adb shell input tap $((W * 88 / 100)) $((H * 945 / 1000)); sleep 2
+python3 .github/scripts/ui_tap.py id=btnMenu || exit 1; sleep 2
 adb exec-out screencap -p > smoke/menu.png
+python3 .github/scripts/ui_tap.py text=Settings || exit 1
+sleep 1
+adb exec-out screencap -p > smoke/settings.png
 adb shell input keyevent KEYCODE_BACK; sleep 1
+python3 .github/scripts/ui_tap.py id=etOmnibox || exit 1
+adb shell input text turtlecute
+sleep 1
+adb exec-out screencap -p > smoke/suggestions.png
+python3 .github/scripts/ui_tap.py id=suggestions || exit 1
+sleep 1
 # ---- Built-in password manager end-to-end -------------------------------------
 LOGIN=https://the-internet.herokuapp.com/login
 open_url() { adb shell am start -W -n com.nyx.browser/.ui.MainActivity -a android.intent.action.VIEW -d "$1" >/dev/null; }

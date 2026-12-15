@@ -300,6 +300,7 @@ class TabManager(
     fun loadInputInActiveTab(rawInput: String) {
         val tab = ensureAtLeastOneTab()
         val resolved = resolveUserInput(rawInput)
+        if (rawInput.isNotBlank()) browserPrefs?.recordVisit(resolved, rawInput.trim())
         loadUrlInTab(tab, resolved)
     }
 
@@ -532,7 +533,8 @@ class TabManager(
         ) return
 
         WebViewCompat.addWebMessageListener(webView, "nyxPasswords", setOf("*")) { _, message, sourceOrigin, isMainFrame, reply ->
-            if (!isMainFrame) return@addWebMessageListener
+            if (!isMainFrame || browserPrefs?.autofillEnabled == false || !isActiveTab(tab.id) ||
+                tab.webView !== webView) return@addWebMessageListener
             val origin = PasswordStore.originOf(sourceOrigin.toString()) ?: return@addWebMessageListener
             if (origin != PasswordStore.originOf(tab.url)) return@addWebMessageListener
             val msg = try {
@@ -557,7 +559,9 @@ class TabManager(
                     if (logins.isEmpty()) return@addWebMessageListener
                     passwordUi?.offerFill(tab.id, origin, logins) { login ->
                         // Re-check: the tab may have navigated away since the offer.
-                        if (PasswordStore.originOf(tab.url) == origin) {
+                        if (isActiveTab(tab.id) && tab.webView === webView && browserPrefs?.autofillEnabled != false &&
+                            PasswordStore.originOf(webView.url) == origin && PasswordStore.originOf(tab.url) == origin &&
+                            store.loginsFor(origin).contains(login)) {
                             reply.postMessage(
                                 JSONObject()
                                     .put("type", "fill")
