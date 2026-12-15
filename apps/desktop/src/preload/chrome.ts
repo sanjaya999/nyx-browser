@@ -7,7 +7,7 @@ const bridge: Window['nyxChrome'] = {
     ipcRenderer.send('nyx:command', action, ...args);
   },
   onSuggestions(callback) {
-    ipcRenderer.on('nyx:suggestions', (_, items) => callback(items));
+    ipcRenderer.on('nyx:suggestions', (_, items, inline) => callback(items, typeof inline === 'string' ? inline : ''));
   },
   subscribe(callback) {
     ipcRenderer.on('nyx:state', (_, state) => callback(state));

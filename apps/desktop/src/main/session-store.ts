@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { webURL } from './security';
 
-export interface SavedTab { url: string; title: string }
+export interface SavedTab { url: string; title: string; pinned?: boolean }
 export interface SavedWindow { tabs: SavedTab[]; active: number }
 
 const MAX_WINDOWS = 20;
@@ -16,7 +16,10 @@ function clean(data: unknown): SavedWindow[] {
     const tabs: SavedTab[] = [];
     for (const tab of raw.tabs.slice(0, MAX_TABS)) {
       if (typeof tab?.url !== 'string' || tab.url.length > 32768 || !webURL(tab.url)) continue;
-      tabs.push({ url: tab.url, title: typeof tab.title === 'string' ? tab.title.slice(0, 512) : tab.url });
+      tabs.push({
+        url: tab.url, title: typeof tab.title === 'string' ? tab.title.slice(0, 512) : tab.url,
+        ...(tab.pinned === true ? { pinned: true } : {}),
+      });
     }
     if (!tabs.length) continue;
     const active = Number.isInteger(raw.active) ? Math.max(0, Math.min(tabs.length - 1, raw.active)) : 0;

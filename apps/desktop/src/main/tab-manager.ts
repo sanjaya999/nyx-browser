@@ -6,7 +6,7 @@ import {
 import { safeIcon, type Storage } from './storage';
 import type { NyxBlockingContext } from './shields';
 import { isSafeViewSourceURL, webURL, transport } from './security';
-import { parseAddress, HOME } from './url';
+import { parseAddress, HOME, hostname } from './url';
 import { installContextMenu, type ContextMenuOptions } from './context-menu';
 import { DockedDevTools, dockedDevToolsWidth } from './devtools';
 import type { SavedWindow } from './session-store';
@@ -24,6 +24,8 @@ interface Tab {
   pinned: boolean;
   muted: boolean;
   lastActiveAt: number;
+  /** The tab whose link opened this one, so its children open beside it like Chrome. */
+  openerId?: number;
   thumbnailTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -40,6 +42,8 @@ function internalExtensionURL(input: string): string | undefined {
     if (url.protocol === 'chrome-extension:' && /^[a-p]{32}$/.test(url.hostname) && !url.username && !url.password) return input;
   } catch { /* Not an extension URL. */ }
 }
+
+interface ClosedTab { url: string; index: number; pinned: boolean }
 
 export interface TabExtensionUpdates {
   url?: string;
@@ -65,7 +69,7 @@ export class TabManager {
   find = false;
   matches = '';
   extensionEvents?: TabExtensionEvents;
-  private closed: string[] = [];
+  private closed: ClosedTab[] = [];
   private wcToTab = new Map<number, number>();
   private nextId = 1;
   private lastCacheTrimAt = -Infinity;
@@ -195,6 +199,7 @@ export class TabManager {
           forward: false,
           blocked: tab.savedBlocked,
           sleeping: true,
+          pinned: tab.pinned,
         };
       }
       return {
@@ -210,6 +215,7 @@ export class TabManager {
         forward: wc.navigationHistory.canGoForward(),
         blocked: tab.savedBlocked + this.shields.count(wc.id),
         sleeping: false,
+        pinned: tab.pinned,
       };
     });
   }
@@ -235,7 +241,8 @@ export class TabManager {
     this.shortcuts(wc);
     wc.setWindowOpenHandler(({ url, disposition }) => {
       if (this.active === id && webURL(url) && ['foreground-tab', 'background-tab'].includes(disposition)) {
-        this.create(url);
+        // Middle/Ctrl-click opens in the background, beside the page that opened it.
+        this.create(url, { active: disposition === 'foreground-tab', openerId: id });
       }
       return { action: 'deny' };
     });
@@ -336,7 +343,7 @@ export class TabManager {
     return wc;
   }
 
-  create(url = HOME, options: { active?: boolean; pinned?: boolean; index?: number } = {}) {
+  create(url = HOME, options: { active?: boolean; pinned?: boolean; index?: number; openerId?: number } = {}) {
     const id = this.nextId++;
     const tab: Tab = {
       id,
@@ -352,15 +359,12 @@ export class TabManager {
       muted: false,
       lastActiveAt: Date.now(),
     };
+    const opener = options.openerId !== undefined && this.tabs.has(options.openerId) ? options.openerId : undefined;
+    if (opener !== undefined) tab.openerId = opener;
+    const index = options.index !== undefined && Number.isInteger(options.index) ? options.index
+      : opener !== undefined ? this.indexAfterOpener(opener) : undefined;
     this.tabs.set(id, tab);
-    if (options.index !== undefined && Number.isInteger(options.index)) {
-      const entries = [...this.tabs.entries()];
-      const current = entries.findIndex(([tabId]) => tabId === id);
-      const [entry] = entries.splice(current, 1);
-      entries.splice(Math.max(0, Math.min(entries.length, options.index)), 0, entry);
-      this.tabs.clear();
-      for (const [tabId, item] of entries) this.tabs.set(tabId, item);
-    }
+    if (index !== undefined || tab.pinned) this.place(id, index ?? 0);
     const view = this.attachView(tab);
     if (options.active === false) {
       const internal = internalExtensionURL(url);
@@ -391,11 +395,14 @@ export class TabManager {
       const id = this.nextId++;
       this.tabs.set(id, {
         id, view: null, wcId: null, url: entry.url, title: entry.title || entry.url, icon: '', error: '',
-        savedBlocked: 0, sleeping: true, pinned: false, muted: false, lastActiveAt: Date.now(),
+        savedBlocked: 0, sleeping: true, pinned: entry.pinned === true, muted: false, lastActiveAt: Date.now(),
       });
       ids.push(id);
     }
     if (!ids.length) return false;
+    // Pinned tabs always sit at the left, whatever order an older session file had.
+    const order = this.order;
+    this.reorder([...order.filter(id => this.tabs.get(id)!.pinned), ...order.filter(id => !this.tabs.get(id)!.pinned)]);
     this.select(ids[Math.max(0, Math.min(ids.length - 1, saved.active))]);
     return true;
   }
@@ -410,7 +417,7 @@ export class TabManager {
       const url = (!tab.error && live?.getURL()) || tab.url;
       if (!webURL(url)) continue;
       if (id === this.active) active = tabs.length;
-      tabs.push({ url, title: live?.getTitle() || tab.title || url });
+      tabs.push({ url, title: live?.getTitle() || tab.title || url, ...(tab.pinned ? { pinned: true } : {}) });
     }
     return { tabs, active: Math.min(active, Math.max(0, tabs.length - 1)) };
   }
@@ -702,9 +709,124 @@ export class TabManager {
     if (wc && !wc.isDestroyed()) this.media.control(wc, command);
   }
 
+  get canReopen() { return this.closed.length > 0; }
+
+  /** Reopen the last closed tab where it was, pinned again if it was pinned. */
   reopen() {
-    const url = this.closed.pop();
-    if (url) this.create(url);
+    const entry = this.closed.pop();
+    if (entry) this.create(entry.url, { index: entry.index, pinned: entry.pinned });
+  }
+
+  /** Tab ids in strip order. */
+  get order() { return [...this.tabs.keys()]; }
+
+  get pinnedCount() {
+    let count = 0;
+    for (const tab of this.tabs.values()) if (tab.pinned) count++;
+    return count;
+  }
+
+  private reorder(ids: number[]) {
+    const entries = ids.map(id => [id, this.tabs.get(id)!] as const);
+    this.tabs.clear();
+    for (const [id, tab] of entries) this.tabs.set(id, tab);
+  }
+
+  /** Put a tab at `index`, clamped so pinned tabs stay left of every unpinned tab. Returns true if it moved. */
+  private place(id: number, index: number): boolean {
+    const tab = this.tabs.get(id);
+    if (!tab) return false;
+    const from = this.order.indexOf(id);
+    const others = this.order.filter(other => other !== id);
+    const pinned = others.filter(other => this.tabs.get(other)!.pinned).length;
+    const target = tab.pinned ? Math.max(0, Math.min(pinned, index)) : Math.max(pinned, Math.min(others.length, index));
+    if (target === from) return false;
+    others.splice(target, 0, id);
+    this.reorder(others);
+    return true;
+  }
+
+  /** Children of a page open to its right, after the ones it already opened. */
+  private indexAfterOpener(opener: number) {
+    const ids = this.order;
+    let index = ids.indexOf(opener) + 1;
+    while (index < ids.length && this.tabs.get(ids[index])!.openerId === opener) index++;
+    return index;
+  }
+
+  /** Move a tab to a strip position (drag, Ctrl+Shift+PageUp/PageDown). */
+  move(id: number, index: number) {
+    if (!Number.isSafeInteger(index) || !this.place(id, index)) return false;
+    const tab = this.tabs.get(id)!;
+    tab.openerId = undefined;
+    this.changed();
+    return true;
+  }
+
+  /** Move a tab one place left or right inside its pinned/unpinned group. */
+  shift(id: number, step: -1 | 1) {
+    const index = this.order.indexOf(id);
+    return index >= 0 && this.move(id, index + step);
+  }
+
+  setPinned(id: number, pinned: boolean) {
+    const tab = this.tabs.get(id);
+    if (!tab || tab.pinned === pinned) return;
+    tab.pinned = pinned;
+    // Pinning appends to the pinned group; unpinning puts the tab first among the rest.
+    this.place(id, this.order.filter(other => other !== id && this.tabs.get(other)!.pinned).length);
+    this.changed();
+  }
+
+  isMuted(id: number) {
+    const tab = this.tabs.get(id);
+    const wc = tab?.view?.webContents;
+    return wc && !wc.isDestroyed() ? wc.isAudioMuted() : !!tab?.muted;
+  }
+
+  /** Mute or unmute every tab in this window showing the same site as `id`. */
+  toggleSiteMuted(id: number) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    const muted = !this.isMuted(id);
+    const host = /^https?:/.test(tab.url) ? hostname(tab.url) : '';
+    for (const [other, entry] of this.tabs) {
+      if (other === id || (host && /^https?:/.test(entry.url) && hostname(entry.url) === host)) this.setMuted(other, muted);
+    }
+  }
+
+  duplicate(id: number) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    const wc = tab.view?.webContents;
+    const url = (!tab.sleeping && !tab.error && wc && !wc.isDestroyed() && wc.getURL()) || tab.url;
+    if (url !== HOME && !webURL(url)) return;
+    return this.create(url, { index: this.order.indexOf(id) + 1, pinned: tab.pinned });
+  }
+
+  newTabRight(id: number) {
+    if (!this.tabs.has(id)) return;
+    return this.create(HOME, { index: this.order.indexOf(id) + 1 });
+  }
+
+  /** Close many tabs without waking or flashing the ones that are going away. */
+  private closeMany(keep: number, ids: number[]) {
+    if (!ids.length) return;
+    if (ids.includes(this.active)) this.select(keep);
+    for (const id of ids) this.close(id);
+  }
+
+  /** Pinned tabs survive bulk closes, like Firefox and Brave. */
+  closeOthers(id: number) {
+    if (!this.tabs.has(id)) return;
+    this.closeMany(id, this.order.filter(other => other !== id && !this.tabs.get(other)!.pinned));
+  }
+
+  closeToRight(id: number) {
+    const ids = this.order;
+    const index = ids.indexOf(id);
+    if (index < 0) return;
+    this.closeMany(id, ids.slice(index + 1).filter(other => !this.tabs.get(other)!.pinned));
   }
 
   close(id: number) {
@@ -712,7 +834,8 @@ export class TabManager {
     if (!tab) return;
     const index = [...this.tabs.keys()].indexOf(id);
     this.tabs.delete(id);
-    this.closed.push(tab.url);
+    for (const other of this.tabs.values()) if (other.openerId === id) other.openerId = undefined;
+    this.closed.push({ url: tab.url, index, pinned: tab.pinned });
     if (this.closed.length > 25) this.closed.shift();
     this.detachView(tab);
     if (!tab.sleeping && this.profile.settings.memorySaver) this.trimSessionCache();

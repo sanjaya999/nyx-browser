@@ -66,6 +66,10 @@ function fakeBrowser(session: Session, options: {
     if (row) row.muted = muted;
   });
   const reloadTab = vi.fn();
+  const setPinned = vi.fn((tabId: number, value: boolean) => {
+    const entry = pinned.get(tabId);
+    if (entry) entry.pinned = value;
+  });
   const browser = {
     incognito: options.incognito === true,
     session,
@@ -86,7 +90,7 @@ function fakeBrowser(session: Session, options: {
         audible: row.audible, loading: row.loading, back: false, forward: false, blocked: 0, sleeping: row.sleeping,
       })),
       current: { ...rows.values() },
-      create, select, close, navigateTab, setMuted, reloadTab,
+      create, select, close, navigateTab, setMuted, reloadTab, setPinned,
     },
   };
   return browser as unknown as import('../src/main/browser-window').Browser & {
