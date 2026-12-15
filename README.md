@@ -17,13 +17,13 @@
 
 ## Download
 
-[Nyx v0.4.0](https://github.com/sanjaya999/nyx-browser/releases/tag/v0.4.0) adds Chrome Web Store installation for compatible desktop extensions, docked developer tools and Widevine support.
+[Nyx v0.4.1](https://github.com/sanjaya999/nyx-browser/releases/tag/v0.4.1) adds draggable and pinned tabs, a bookmarks bar and a redesigned new tab page. It also improves extension compatibility and recovery after a tab crashes.
 
-| Platform | Download v0.4.0 |
+| Platform | Download v0.4.1 |
 | --- | --- |
-| Android 8.0+ | [Signed APK](https://github.com/sanjaya999/nyx-browser/releases/download/v0.4.0/nyx-browser-0.4.0.apk) |
-| Linux x86-64 | [AppImage](https://github.com/sanjaya999/nyx-browser/releases/download/v0.4.0/nyx-browser-0.4.0-x86_64.AppImage) · [Debian / Ubuntu package](https://github.com/sanjaya999/nyx-browser/releases/download/v0.4.0/nyx-browser-0.4.0-amd64.deb) |
-| Windows x64 | [Installer](https://github.com/sanjaya999/nyx-browser/releases/download/v0.4.0/Nyx-Browser-Setup-0.4.0-x64.exe) · [Portable app](https://github.com/sanjaya999/nyx-browser/releases/download/v0.4.0/Nyx-Browser-Portable-0.4.0-x64.exe) |
+| Android 8.0+ | [Signed APK](https://github.com/sanjaya999/nyx-browser/releases/download/v0.4.1/nyx-browser-0.4.1.apk) |
+| Linux x86-64 | [AppImage](https://github.com/sanjaya999/nyx-browser/releases/download/v0.4.1/nyx-browser-0.4.1-x86_64.AppImage) · [Debian / Ubuntu package](https://github.com/sanjaya999/nyx-browser/releases/download/v0.4.1/nyx-browser-0.4.1-amd64.deb) |
+| Windows x64 | [Installer](https://github.com/sanjaya999/nyx-browser/releases/download/v0.4.1/Nyx-Browser-Setup-0.4.1-x64.exe) · [Portable app](https://github.com/sanjaya999/nyx-browser/releases/download/v0.4.1/Nyx-Browser-Portable-0.4.1-x64.exe) |
 
 ## Features
 
@@ -63,7 +63,7 @@ Tabs share the title bar with the window controls. The toolbar includes a rounde
 If your toolbar is missing or you use v0.2.1 or earlier, [download the new version](#download) and install it manually once. From v0.3.0 onward, open **⋮ → Updates** to check for newer desktop releases.
 
 - **Windows x64** — Run the Setup executable. Keep the portable executable only if you want to replace it manually.
-- **Debian or Ubuntu x64** — Open the `.deb` with your package installer or run `sudo apt install ./nyx-browser-0.4.0-amd64.deb` from its folder.
+- **Debian or Ubuntu x64** — Open the `.deb` with your package installer or run `sudo apt install ./nyx-browser-0.4.1-amd64.deb` from its folder.
 - **Other Linux x64** — Right-click the downloaded AppImage, open **Properties → Permissions**, allow execution, then double-click it. The exact wording depends on your file manager.
 
 The v0.3.0 AppImage requires `libfuse.so.2`. New builds bundle the FUSE library and still require access to `/dev/fuse`. If a shortcut points to an old extracted copy, launch the new file directly. Remove `--no-sandbox` from old shortcuts. If your system restricts unprivileged user namespaces, use the Debian package on Ubuntu or Debian and start Nyx from the applications menu. Keep sandboxing enabled.
