@@ -377,20 +377,35 @@ export class ExtensionManager {
     this.pages.set(id, popup);
     const browser = this.browserForWindow(owner);
     if (browser && popup.webContents) this.pageOwners.set(popup.webContents, browser);
-    popup.once('closed', () => { if (this.pages.get(id) === popup) this.pages.delete(id); });
+    let blurTimer: NodeJS.Timeout | undefined;
+    popup.once('closed', () => {
+      clearTimeout(blurTimer);
+      if (this.pages.get(id) === popup) this.pages.delete(id);
+    });
     if (kind === 'popup') {
+      // Wait briefly before closing on blur so Wayland focus transitions and in-popup
+      // clipboard/dialog interactions do not immediately destroy the popup mid-action.
+      const openedAt = Date.now();
       popup.on('blur', () => {
-        if (popup.isDestroyed()) return;
-        if (typeof popup.close === 'function') popup.close();
-        else popup.destroy();
+        clearTimeout(blurTimer);
+        blurTimer = setTimeout(() => {
+          if (popup.isDestroyed() || Date.now() - openedAt < 350) return;
+          if (typeof popup.isFocused === 'function' && popup.isFocused()) return;
+          if (typeof popup.close === 'function') popup.close();
+          else popup.destroy();
+        }, 250);
       });
+      popup.on('focus', () => clearTimeout(blurTimer));
     }
     popup.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     popup.webContents.on('will-navigate', event => {
       if (!event.url.startsWith('chrome-extension://' + id + '/')) event.preventDefault();
     });
     popup.webContents.on('will-redirect', event => { if (event.isMainFrame) event.preventDefault(); });
-    try { await popup.loadURL(target); } catch (error) { popup.destroy(); throw error; }
+    try { await popup.loadURL(target); } catch (error) {
+      if (!popup.isDestroyed()) popup.destroy();
+      throw error;
+    }
   }
 
   async clickAction(id: string, owner = this.owner, anchor?: ExtensionPopupAnchor) {

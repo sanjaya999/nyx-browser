@@ -407,7 +407,7 @@ describe('chrome.cookies permission gate', () => {
       ['cookies.get', [{ url: 'https://example.com/', name: 7 }]],
       ['cookies.getAll', [{ url: 'not a url' }]],
       ['cookies.getAll', [{ secure: 'yes' }]],
-      ['cookies.set', [{ url: 'https://example.com/', name: 'sid', value: '1', sameSite: 'none' }]],
+      ['cookies.set', [{ url: 'https://example.com/', name: 'sid', value: '1', sameSite: 'invalid_mode' }]],
       ['cookies.set', [{ url: 'https://example.com/', name: 'sid', value: '1', expirationDate: NaN }]],
       ['cookies.set', [{ url: 'https://example.com/', name: 'sid', value: 'bad\nvalue' }]],
       ['cookies.remove', [{ url: 'https://example.com/' }]],
@@ -502,6 +502,65 @@ describe('extension API security boundaries', () => {
     await expect(handler({ session: otherSession }, 'tabs.query', [{}])).rejects.toThrow('unavailable in this session');
     const privateSession = { isPersistent: () => false };
     await expect(handler({ session: privateSession }, 'tabs.query', [{}])).rejects.toThrow('unavailable in this session');
+    apis.dispose();
+  });
+
+  it('supports Cookie-Editor style null fields, case-variant sameSite, hostOnly, cookie stores, permissions, and setPopup', async () => {
+    const set = vi.fn().mockResolvedValue(undefined);
+    const get = vi.fn().mockResolvedValue([{ name: 'sid', value: 'abc', domain: 'example.com', path: '/', secure: true, httpOnly: true }]);
+    const session = { isPersistent: () => true, cookies: { get, set, remove: vi.fn() } } as unknown as Session;
+    const browser = fakeBrowser(session);
+    const ext = {
+      id,
+      name: 'Cookie-Editor',
+      version: '1.13.0',
+      url: `chrome-extension://${id}/`,
+      path: '/tmp/cookie-editor',
+      manifest: {
+        manifest_version: 3,
+        name: 'Cookie-Editor',
+        permissions: ['cookies', 'tabs', 'storage'],
+        optional_host_permissions: ['<all_urls>'],
+      },
+    } as unknown as Extension;
+    const apis = new ExtensionApis({
+      session,
+      getExtension: extensionId => extensionId === id ? ext : undefined,
+      extensionIds: () => [id],
+      windows: () => [browser],
+      refresh: vi.fn(),
+      broadcast: vi.fn(),
+    });
+    const caller = { session, extensionId: id, browser };
+    await expect(apis.handle(caller, 'cookies.set', [{
+      url: 'https://example.com/',
+      name: 'sid',
+      value: 'abc',
+      domain: 'example.com',
+      hostOnly: true,
+      path: null,
+      secure: true,
+      httpOnly: null,
+      expirationDate: null,
+      sameSite: 'None',
+    }])).resolves.toMatchObject({ name: 'sid', value: 'abc' });
+    expect(set).toHaveBeenCalledWith({
+      url: 'https://example.com/',
+      name: 'sid',
+      value: 'abc',
+      secure: true,
+      sameSite: 'no_restriction',
+    });
+    await expect(apis.handle(caller, 'cookies.getAllCookieStores', [])).resolves.toEqual([
+      expect.objectContaining({ id: '0' }),
+    ]);
+    await expect(apis.handle(caller, 'permissions.contains', [{ permissions: ['cookies'], origins: ['https://example.com/*'] }])).resolves.toBe(true);
+    await expect(apis.handle(caller, 'permissions.contains', [{ permissions: ['nativeMessaging'] }])).resolves.toBe(false);
+    await expect(apis.handle(caller, 'permissions.getAll', [])).resolves.toEqual({
+      permissions: ['cookies', 'tabs', 'storage'],
+      origins: ['<all_urls>'],
+    });
+    await expect(apis.handle(caller, 'action.setPopup', [{ popup: 'popup.html' }])).resolves.toBeUndefined();
     apis.dispose();
   });
 });

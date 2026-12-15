@@ -2,6 +2,14 @@ import './flags';
 import { prepareWidevine } from './widevine';
 import { unsafeSwitches } from './security';
 import { app, dialog, protocol, session } from 'electron';
+
+// Guard the main process so unexpected async extension or IPC rejections never crash the entire browser.
+process.on('unhandledRejection', reason => {
+  console.error('[nyx] Unhandled rejection:', reason);
+});
+process.on('uncaughtException', error => {
+  console.error('[nyx] Uncaught exception:', error);
+});
 import { Browser } from './browser-window';
 import { installIPC } from './ipc';
 import { NyxBlockingContext } from './shields';

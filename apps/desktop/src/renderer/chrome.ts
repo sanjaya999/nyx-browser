@@ -149,7 +149,11 @@
     if (e.key === 'Enter') { send('navigate', results[cursor]?.url ?? url.value); url.blur(); }
     if (e.key === 'Escape') { url.value = displayURL(); url.select(); send('suggest', null); }
   };
-  focusAddress(() => { url.focus(); url.select(); });
+  focusAddress(() => {
+    url.focus();
+    url.select();
+    requestAnimationFrame(() => { url.focus(); url.select(); });
+  });
 
   function tabTitle(tab: TabInfo) {
     const mb = memory?.tabMB[tab.id];

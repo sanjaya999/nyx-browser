@@ -291,6 +291,7 @@ export class TabManager {
       if (this.ses.isPersistent() && !tab.error && /^https?:/.test(wc.getURL())) {
         this.profile.recordVisit({ title: wc.getTitle() || tab.url, url: wc.getURL() });
       }
+      if (id === this.active && tab.url === HOME) this.focusAddress();
       this.changed();
     });
     wc.on('did-fail-load', (_, code, message, failed, main) => {
@@ -308,9 +309,14 @@ export class TabManager {
       this.matches = result.activeMatchOrdinal + ' / ' + result.matches;
       this.changed();
     });
+    wc.on('render-process-gone', (_, details) => {
+      if (details.reason === 'clean-exit') return;
+      tab.error = details.reason === 'oom' ? 'OUT_OF_MEMORY' : 'RENDERER_CRASHED';
+      this.changed();
+    });
     wc.once('destroyed', () => {
       this.wcToTab.delete(wcId);
-      if (tab.view === view && this.tabs.has(id)) this.close(id);
+      if (tab.view === view && this.tabs.has(id) && !tab.error) this.close(id);
     });
     return wc;
   }
@@ -350,8 +356,9 @@ export class TabManager {
       this.layout();
       this.changed();
     } else {
-      this.select(id);
-      if (url === HOME) {
+      const isHome = url === HOME;
+      this.select(id, !isHome);
+      if (isHome) {
         this.navigate(url);
         this.focusAddress();
       } else if (isSafeViewSourceURL(url)) {
@@ -523,11 +530,15 @@ export class TabManager {
   }
 
   focusAddress() {
+    if (this.win.isDestroyed()) return;
+    if (typeof this.win.isFocused === 'function' && !this.win.isFocused() && typeof this.win.focus === 'function') {
+      this.win.focus();
+    }
     this.win.webContents.focus();
     this.win.webContents.send('nyx:focus');
   }
 
-  select(id: number) {
+  select(id: number, focusTab = true) {
     const next = this.tabs.get(id);
     if (!next) return;
     if (this.find) this.setFind(false);
@@ -543,7 +554,8 @@ export class TabManager {
     if (next.sleeping || !next.view) this.wake(next);
     this.updateBackgroundThrottling();
     this.layout();
-    this.wc.focus();
+    if (focusTab && next.url !== HOME) this.wc.focus();
+    else if (next.url === HOME) this.focusAddress();
     this.changed();
     if (changedTab) this.extensionActivated(id);
   }

@@ -221,11 +221,18 @@ it('anchors extension popups below the toolbar button and closes them on blur or
   expect(popup.close).toHaveBeenCalledTimes(1);
   expect(popupInstances()).toHaveLength(1);
 
-  await m.clickAction(id, owner, anchor);
-  expect(popupInstances()).toHaveLength(2);
-  const second = popupInstances()[1];
-  second.emit('blur');
-  expect(second.close).toHaveBeenCalledTimes(1);
+  vi.useFakeTimers();
+  try {
+    await m.clickAction(id, owner, anchor);
+    expect(popupInstances()).toHaveLength(2);
+    const second = popupInstances()[1];
+    vi.advanceTimersByTime(400);
+    second.emit('blur');
+    vi.advanceTimersByTime(300);
+    expect(second.close).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('dispatches action.onClicked with the active tab when the extension has no popup', async () => {

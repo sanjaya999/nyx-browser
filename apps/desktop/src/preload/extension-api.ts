@@ -107,6 +107,7 @@ if (process.type === 'service-worker' || location.protocol === 'chrome-extension
       setBadgeText: invoke('action.setBadgeText'),
       setBadgeBackgroundColor: invoke('action.setBadgeBackgroundColor'),
       setTitle: invoke('action.setTitle'),
+      setPopup: invoke('action.setPopup'),
       onClicked,
     });
     const browserAction = api.browserAction = api.browserAction ?? {};
@@ -114,6 +115,7 @@ if (process.type === 'service-worker' || location.protocol === 'chrome-extension
       setBadgeText: action.setBadgeText,
       setBadgeBackgroundColor: action.setBadgeBackgroundColor,
       setTitle: action.setTitle,
+      setPopup: action.setPopup,
       onClicked,
     });
 
@@ -123,6 +125,17 @@ if (process.type === 'service-worker' || location.protocol === 'chrome-extension
       getAll: invoke('cookies.getAll'),
       set: invoke('cookies.set'),
       remove: invoke('cookies.remove'),
+      getAllCookieStores: invoke('cookies.getAllCookieStores'),
+      onChanged: makeEvent('cookies.onChanged'),
+    });
+
+    const permissions = api.permissions = api.permissions ?? {};
+    Object.assign(permissions, {
+      contains: invoke('permissions.contains'),
+      request: invoke('permissions.request'),
+      getAll: invoke('permissions.getAll'),
+      onAdded: makeEvent('permissions.onAdded'),
+      onRemoved: makeEvent('permissions.onRemoved'),
     });
 
     subscribe();

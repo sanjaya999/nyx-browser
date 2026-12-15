@@ -203,7 +203,7 @@ describe('desktop memory and state IPC', () => {
     expect(calls.some(([flag]) => flag === 'site-per-process')).toBe(true);
     expect(calls.some(([flag]) => flag === 'renderer-process-limit')).toBe(false);
     expect(Object.fromEntries(calls)).toMatchObject({
-      'js-flags': '--max-old-space-size=384 --optimize-for-size',
+      'js-flags': '--max-old-space-size=1024',
       'disk-cache-size': '67108864', 'media-cache-size': '33554432',
     });
   });

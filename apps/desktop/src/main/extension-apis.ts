@@ -701,12 +701,12 @@ export class ExtensionApis {
   private async cookieGetAll(details: unknown) {
     const input = isRecord(details) ? details : {};
     const filter: Record<string, unknown> = {};
-    if (input.url !== undefined) filter.url = cookieURL(input.url);
-    if (input.domain !== undefined) filter.domain = cookieString(input.domain, '', 'domain');
-    if (input.name !== undefined) filter.name = cookieName(input.name);
-    if (input.path !== undefined) filter.path = cookieString(input.path, '', 'path');
+    if (input.url != null && input.url !== '') filter.url = cookieURL(input.url);
+    if (input.domain != null && input.domain !== '') filter.domain = cookieString(input.domain, '', 'domain');
+    if (input.name != null && input.name !== '') filter.name = cookieName(input.name);
+    if (input.path != null && input.path !== '') filter.path = cookieString(input.path, '', 'path');
     for (const key of ['secure', 'session', 'httpOnly'] as const) {
-      if (input[key] !== undefined) {
+      if (input[key] != null) {
         if (typeof input[key] !== 'boolean') throw new Error('Invalid cookie ' + key);
         filter[key] = input[key];
       }
@@ -720,33 +720,78 @@ export class ExtensionApis {
     if (!isRecord(details)) throw new Error('Invalid cookie details');
     const url = cookieURL(details.url);
     const name = cookieName(details.name);
-    if (typeof details.value !== 'string' || details.value.length > 16384 || /[\x00-\x1f]/.test(details.value))
+    const rawValue = details.value == null ? '' : details.value;
+    if (typeof rawValue !== 'string' || rawValue.length > 32768 || /[\x00-\x1f]/.test(rawValue))
       throw new Error('Invalid cookie value');
-    const electronDetails: Record<string, unknown> = { url, name, value: details.value };
-    if (details.domain !== undefined) electronDetails.domain = cookieString(details.domain, '', 'domain');
-    if (details.path !== undefined) electronDetails.path = cookieString(details.path, '/', 'path');
+    const electronDetails: Record<string, unknown> = { url, name, value: rawValue };
+    const hostOnly = details.hostOnly === true || name.startsWith('__Host-');
+    if (!hostOnly && details.domain != null && details.domain !== '') {
+      electronDetails.domain = cookieString(details.domain, '', 'domain');
+    }
+    if (details.path != null && details.path !== '') {
+      electronDetails.path = cookieString(details.path, '/', 'path');
+    }
     for (const key of ['secure', 'httpOnly'] as const) {
-      if (details[key] !== undefined) {
+      if (details[key] != null) {
         if (typeof details[key] !== 'boolean') throw new Error('Invalid cookie ' + key);
         electronDetails[key] = details[key];
       }
     }
-    if (details.expirationDate !== undefined) {
+    if (details.expirationDate != null) {
       if (typeof details.expirationDate !== 'number' || !Number.isFinite(details.expirationDate)) {
         throw new Error('Invalid cookie expirationDate');
       }
       electronDetails.expirationDate = details.expirationDate;
     }
-    if (details.sameSite !== undefined) {
-      if (!['no_restriction', 'lax', 'strict', 'unspecified'].includes(details.sameSite as string)) {
+    if (details.sameSite != null && details.sameSite !== '') {
+      const normalized = typeof details.sameSite === 'string' ? details.sameSite.trim().toLowerCase() : '';
+      const mapped = normalized === 'none' ? 'no_restriction' : normalized;
+      if (!['no_restriction', 'lax', 'strict', 'unspecified'].includes(mapped)) {
         throw new Error('Invalid cookie sameSite');
       }
-      electronDetails.sameSite = details.sameSite;
+      electronDetails.sameSite = mapped;
     }
     const cookies = this.getCookieStore();
     await cookies.set(electronDetails as unknown as Electron.CookiesSetDetails);
     const found = await cookies.get({ url, name });
     return found.length ? mapCookie(found[0] as unknown as Record<string, unknown>) : null;
+  }
+
+  private cookieStores() {
+    const tabIds: number[] = [];
+    for (const browser of this.regularWindows()) {
+      for (const localId of browser.tabs.tabs.keys()) tabIds.push(this.apiTabId(browser, localId));
+    }
+    return [{ id: '0', tabIds }];
+  }
+
+  private extensionAllPermissions(extension: Extension) {
+    const manifest = extension.manifest ?? {};
+    const perms = Array.isArray(manifest.permissions)
+      ? manifest.permissions.filter((p: unknown): p is string => typeof p === 'string') : [];
+    const origins = [
+      ...(Array.isArray(manifest.host_permissions) ? manifest.host_permissions : []),
+      ...(Array.isArray(manifest.optional_host_permissions) ? manifest.optional_host_permissions : []),
+    ].filter((o: unknown): o is string => typeof o === 'string');
+    return { permissions: [...new Set(perms)], origins: [...new Set(origins)] };
+  }
+
+  private permissionsContains(extension: Extension, query: unknown): boolean {
+    if (!isRecord(query)) return true;
+    const granted = this.extensionAllPermissions(extension);
+    if (Array.isArray(query.permissions)) {
+      for (const perm of query.permissions) {
+        if (typeof perm !== 'string' || !granted.permissions.includes(perm)) return false;
+      }
+    }
+    if (Array.isArray(query.origins)) {
+      const hasAll = granted.origins.some(o => o === '<all_urls>' || o === '*://*/*' || o === 'https://*/*');
+      for (const origin of query.origins) {
+        if (typeof origin !== 'string') return false;
+        if (!hasAll && !granted.origins.includes(origin)) return false;
+      }
+    }
+    return true;
   }
 
   private async cookieRemove(details: unknown) {
@@ -874,6 +919,8 @@ export class ExtensionApis {
         this.options.refresh();
         return undefined;
       }
+      case 'action.setPopup':
+        return undefined;
       case 'cookies.get':
         return this.cookieGet(first);
       case 'cookies.getAll':
@@ -882,6 +929,13 @@ export class ExtensionApis {
         return this.cookieSet(first);
       case 'cookies.remove':
         return this.cookieRemove(first);
+      case 'cookies.getAllCookieStores':
+        return this.cookieStores();
+      case 'permissions.contains':
+      case 'permissions.request':
+        return this.permissionsContains(extension, first);
+      case 'permissions.getAll':
+        return this.extensionAllPermissions(extension);
       default:
         throw new Error('Unsupported extension API: ' + methodRaw);
     }
