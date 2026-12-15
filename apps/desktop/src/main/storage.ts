@@ -18,7 +18,7 @@ export class Storage {
   history: Entry[] = [];
   modes: Record<string, Mode> = {};
   settings = {
-    suggestions: true, rememberHistory: true, autofill: true,
+    autoUpdate: true, suggestions: true, rememberHistory: true, autofill: true,
     keepAlive: true,
     closeToTrayWhilePlaying: process.platform === 'win32',
     memorySaver: true,
@@ -48,7 +48,7 @@ export class Storage {
           if (isMode(mode)) this.modes[host] = mode;
         }
       }
-      for (const key of ['suggestions', 'rememberHistory', 'autofill', 'keepAlive', 'closeToTrayWhilePlaying', 'memorySaver'] as const) {
+      for (const key of ['autoUpdate', 'suggestions', 'rememberHistory', 'autofill', 'keepAlive', 'closeToTrayWhilePlaying', 'memorySaver'] as const) {
         if (typeof data.settings?.[key] === 'boolean') this.settings[key] = data.settings[key];
       }
       if (data.settings?.engine === 'Google') this.settings.engine = 'Google';

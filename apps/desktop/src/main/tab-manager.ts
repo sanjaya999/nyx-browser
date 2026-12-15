@@ -360,6 +360,15 @@ export class TabManager {
     });
   }
 
+  toggleBookmark() {
+    const { url } = this.current;
+    const p = this.profile;
+    if (!/^https?:\/\//.test(url)) return;
+    if (p.bookmarks.some(e => e.url === url)) p.bookmarks = p.bookmarks.filter(e => e.url !== url);
+    else p.bookmarks.unshift({ url, title: this.wc.getTitle() || url });
+    p.save();
+  }
+
   focusAddress() {
     this.win.webContents.focus();
     this.win.webContents.send('nyx:focus');

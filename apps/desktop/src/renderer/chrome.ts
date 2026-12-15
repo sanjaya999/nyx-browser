@@ -199,8 +199,20 @@
         button('Passwords & autofill', open('passwords')), button('Bookmarks', open('bookmarks')),
         button('History', open('history')), button('Downloads', open('downloads')),
         button('Find in page', () => { send('panel', null); send('find', true); }), node('hr'),
-        button('Shields', open('shields')), button('Settings', open('settings')),
+        button('Shields', open('shields')), button('Updates', open('updates')), button('Settings', open('settings')),
         button('Developer tools · F12', () => send('devtools')));
+      return;
+    }
+    if (panel === 'updates') {
+      const update = state.updates;
+      if (!update) { items.append(node('p', 'Open a regular window to manage updates.')); return; }
+      items.append(node('h3', 'Nyx Browser ' + update.current),
+        checkbox('Check on startup and daily', update.automatic, enabled => send('autoUpdate', enabled)),
+        node('p', update.message || 'Check GitHub for a newer stable release.'));
+      if (update.status === 'available') items.append(button('Download update', () => send('update', 'download')));
+      if (update.status === 'ready') items.append(button(update.portable ? 'Show in folder' : 'Open installer',
+        () => send('update', 'install')));
+      if (update.status !== 'busy') items.append(button('Check for updates', () => send('update', 'check')));
       return;
     }
     if (panel === 'extensions') {
@@ -258,7 +270,7 @@
     }
     if (panel === 'shields' || panel === 'settings') {
       if (panel === 'settings') {
-        items.append(button('Extensions', () => send('panel', 'extensions')), node('h3', 'Security'),
+        items.append(button('Updates', () => send('panel', 'updates')), button('Extensions', () => send('panel', 'extensions')), node('h3', 'Security'),
           node('p', 'Nyx requires sandboxed renderers, isolates site processes and blocks insecure connections outside loopback. These protections stay on when Shields is off.'));
       }
       if (panel === 'settings' && !state.private) {
@@ -367,6 +379,9 @@
       btn('leave-error').textContent = active.back ? 'Go back' : 'New tab';
     }
     $('#security').replaceChildren(icon(active.url.startsWith('https:') && !active.loading && !active.error ? 'lock' : 'search'));
+    const hasUpdate = state.updates?.status === 'available' || state.updates?.status === 'ready';
+    btn('menu').classList.toggle('has-update', hasUpdate);
+    btn('menu').title = hasUpdate ? 'Menu · Update available' : 'Menu';
     btn('private').classList.toggle('selected', state.private);
     btn('back').disabled = !active.back;
     btn('forward').disabled = !active.forward;

@@ -62,9 +62,16 @@ export function installIPC(windows: Set<Browser>) {
     const url = t.current.url;
     const validId = Number.isSafeInteger(arg) && arg > 0;
     switch (action) {
+      case 'update':
+        if (!browser.incognito && t.panel === 'updates' && ['check', 'download', 'install'].includes(arg))
+          void browser.updater?.run(arg, browser.win);
+        return;
+      case 'autoUpdate':
+        if (!browser.incognito && t.panel === 'updates' && typeof arg === 'boolean') browser.updater?.automatic(arg);
+        return;
       case 'extension':
         if (!browser.incognito && t.panel === 'extensions' && typeof forward === 'string') {
-          void browser.extensions?.run(arg, forward);
+          void browser.extensions?.run(arg, forward, browser.win);
         }
         return;
       case 'devtools': t.panel = null; t.wc.toggleDevTools(); break;
@@ -116,16 +123,11 @@ export function installIPC(windows: Set<Browser>) {
         else if (t.current.error) t.navigate(url);
         else t.wc.reload();
         break;
-      case 'bookmark':
-        if (!/^https?:\/\//.test(url)) return;
-        if (p.bookmarks.some(e => e.url === url)) p.bookmarks = p.bookmarks.filter(e => e.url !== url);
-        else p.bookmarks.unshift({ url, title: t.wc.getTitle() || url });
-        p.save();
-        break;
+      case 'bookmark': t.toggleBookmark(); break;
       case 'remove': p.bookmarks = p.bookmarks.filter(e => e.url !== arg); p.save(); break;
       case 'clear': p.history = []; p.save(); break;
       case 'panel':
-        if (arg === null || ['menu', 'extensions', 'passwords', 'settings', 'shields', 'bookmarks', 'history', 'downloads'].includes(arg)) t.panel = arg;
+        if (arg === null || ['menu', 'updates', 'extensions', 'passwords', 'settings', 'shields', 'bookmarks', 'history', 'downloads'].includes(arg)) t.panel = arg;
         break;
       case 'mode':
         if (!isMode(arg) || !/^https?:/.test(url)) return;

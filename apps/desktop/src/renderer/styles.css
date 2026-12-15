@@ -194,3 +194,5 @@ body:has(#finder:not([hidden])) main { height: calc(100vh - var(--chrome-h) - 40
 .extension-card strong, .extension-card small { display: block; margin-bottom: 5px }
 .extension-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 12px }
 .extension-actions button { background: var(--hover); color: #c9cfff }
+#menu.has-update { position: relative; }
+#menu.has-update::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #73e1bb; }

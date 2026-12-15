@@ -4,6 +4,7 @@ import { app, dialog, protocol, session } from 'electron';
 import { Browser } from './browser-window';
 import { installIPC } from './ipc';
 import { NyxBlockingContext } from './shields';
+import { Updater } from './updates';
 import { Storage } from './storage';
 
 // Electron adds this internally even without a command-line argument.
@@ -45,9 +46,14 @@ if (unsafeSwitches.some(flag => app.commandLine.hasSwitch(flag))) {
       for (const b of windows) if (b.tabs.hasWebContents(id)) b.refresh();
     });
     shields.attach(session.defaultSession, profile);
+    const updater = new Updater(profile, () => {
+      for (const b of windows) if (!b.incognito) b.refresh();
+    });
+    updater.start();
     installIPC(windows);
     function open(incognito: boolean) {
-      const browser = new Browser(incognito, incognito ? new Storage() : profile, shields, () => open(true));
+      const browser = new Browser(incognito, incognito ? new Storage() : profile, shields,
+        () => open(true), () => open(false), incognito ? undefined : updater);
       windows.add(browser);
       browser.win.once('closed', () => windows.delete(browser));
     }

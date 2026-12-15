@@ -58,13 +58,40 @@ For uploads, tap the website’s file picker button to choose a file from your d
 
 Tabs share the title bar with the window controls. The toolbar includes a rounded address bar and a progress indicator. Open the side drawer to change your search engine.
 
-### Chromium extensions on desktop (staging)
+### Desktop installation and updates
+
+Extensions and the updater start with desktop version **0.3.0**. The older v0.2.1 release needs a one-time manual upgrade. For builds from main, open the latest successful [Linux build](https://github.com/sanjaya999/nyx-browser/actions/workflows/desktop-linux.yml?query=branch%3Amain) or [Windows build](https://github.com/sanjaya999/nyx-browser/actions/workflows/desktop-windows.yml?query=branch%3Amain), download the installer artifact and extract the ZIP.
+
+- **Windows x64** — Run the Setup executable. Keep the portable executable only if you want to replace it manually.
+- **Debian or Ubuntu x64** — Open the `.deb` with your package installer or run `sudo apt install ./nyx-browser-0.3.0-amd64.deb` from its folder.
+- **Other Linux x64** — Make the AppImage executable and launch it on a system with Chromium sandbox support.
+
+Open **⋮ → Updates** to check now or turn off automatic checks. Packaged builds check GitHub at startup and daily for newer stable releases. Commits to main alone do not trigger an update. A dot on the menu indicates an available update. Choose **Download update** to save it under Downloads. Nyx checks the file size and SHA-256 digest against GitHub release metadata. This check does not establish a publisher signature.
+
+Save your work, then choose **Open installer** and confirm. Nyx exits so your system can finish the installation. For AppImage or Windows portable builds, use **Show in folder**, quit Nyx and replace the previous file.
+
+### Desktop shortcuts
+
+| Action | Shortcut |
+| --- | --- |
+| New window / private window | Ctrl+N / Ctrl+Shift+N |
+| New tab / close / reopen | Ctrl+T / Ctrl+W / Ctrl+Shift+T |
+| Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab or Ctrl+PageDown / Ctrl+PageUp |
+| Select a tab / last tab | Ctrl+1 through Ctrl+8 / Ctrl+9 |
+| Address bar / find on page | Ctrl+L or Ctrl+K / Ctrl+F |
+| Toggle bookmark / open bookmarks | Ctrl+D / Ctrl+Shift+O |
+| History / downloads / settings | Ctrl+H / Ctrl+J / Ctrl+, |
+| Reload / reload without cache | Ctrl+R / Ctrl+Shift+R |
+| Zoom in / out / reset | Ctrl++ / Ctrl+- / Ctrl+0 |
+| Print / developer tools | Ctrl+P / Ctrl+Shift+I or F12 |
+
+### Chromium extensions on desktop
 
 Open **⋮ → Extensions → Load unpacked extension** on Linux or Windows. Select the folder containing `manifest.json`, review the permissions and site access, then choose **Load extension**. Reload existing tabs after enabling or disabling an extension. The panel also shows **Open** and **Options** when the extension supplies those pages.
 
 Only select a trusted local folder. Nyx runs the code directly from that folder. Changing the manifest requires another review, but changes to other files can take effect without a new prompt. Removing an extension leaves its source files on disk. Extensions stay out of private windows.
 
-Nyx uses [Electron’s Chromium extension support](https://www.electronjs.org/docs/latest/api/extensions). Some Chrome APIs are unavailable. Direct Chrome Web Store installs, packed `.crx` files, automatic updates and Android extensions are unsupported.
+Nyx uses [Electron’s Chromium extension support](https://www.electronjs.org/docs/latest/api/extensions). Some Chrome APIs are unavailable, so cookie import extensions may not work. Direct Chrome Web Store installs, packed `.crx` files, automatic extension updates and Android extensions are unsupported.
 
 ## Development
 

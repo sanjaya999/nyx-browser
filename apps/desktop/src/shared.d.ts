@@ -4,7 +4,12 @@ interface ExtensionPanel {
   entries: { id: string; name: string; version: string; enabled: boolean; popup: boolean; options: boolean; error?: string }[];
   busy: boolean; notice: string;
 }
-type Panel = 'extensions' | 'menu' | 'settings' | 'passwords' | 'shields' | 'bookmarks' | 'history' | 'downloads';
+type UpdateAction = 'check' | 'download' | 'install';
+interface UpdatePanel {
+  current: string; automatic: boolean; portable: boolean;
+  status: 'idle' | 'available' | 'busy' | 'ready'; message: string;
+}
+type Panel = 'updates' | 'extensions' | 'menu' | 'settings' | 'passwords' | 'shields' | 'bookmarks' | 'history' | 'downloads';
 type Engine = 'DuckDuckGo' | 'Google';
 type MediaCommand = 'toggle' | 'previous' | 'next';
 interface Entry { url: string; title: string }
@@ -20,6 +25,7 @@ interface MemoryReport {
   tabMB: Partial<Record<number, number>>;
 }
 interface BrowserState {
+  updates?: UpdatePanel;
   extensions?: ExtensionPanel;
   failure?: { title: string; advice: string; icon: string; code: string };
   suggestions: boolean; rememberHistory: boolean; autofill: boolean;
@@ -30,6 +36,7 @@ interface BrowserState {
   player?: MediaState & { id: number }; bookmarks: Entry[]; history: Entry[]; downloads: DownloadInfo[];
 }
 interface Actions {
+  update: [UpdateAction]; autoUpdate: [boolean];
   extension: [ExtensionAction, string];
   devtools: []; suggest: [string | null]; suggestions: [boolean]; rememberHistory: [boolean]; autofill: [boolean];
   fill: [string, string]; forget: [string, string];

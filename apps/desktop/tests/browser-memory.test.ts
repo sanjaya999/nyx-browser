@@ -29,6 +29,9 @@ vi.mock('electron', async () => {
     send = vi.fn();
     focus = vi.fn();
     toggleDevTools = vi.fn();
+    reload = vi.fn();
+    reloadIgnoringCache = vi.fn();
+    print = vi.fn();
     close = vi.fn(() => expect(this.eventNames()).toEqual([]));
   }
   class BrowserWindow extends EventEmitter {
@@ -84,6 +87,46 @@ describe('desktop memory and state IPC', () => {
     ipcMain.removeAllListeners();
     vi.clearAllMocks();
     vi.useRealTimers();
+  });
+
+  it('routes shortcuts from the page and toolbar and preserves editing and AltGr keys', () => {
+    const page = browser.tabs.wc;
+    const toolbar = browser.win.webContents;
+    function ctrl(key: string, shift = false, target = page, alt = false) {
+      const preventDefault = vi.fn();
+      target.emit('before-input-event', { preventDefault }, { type: 'keyDown', control: true, shift, alt, key });
+      return preventDefault.mock.calls.length;
+    }
+    for (const key of ['a', 'c', 'v', 'x', 'z', 'y']) expect(ctrl(key)).toBe(0);
+    expect(ctrl('t', false, toolbar, true)).toBe(0);
+    expect(ctrl('r')).toBe(1);
+    ctrl('R', true);
+    ctrl('I', true);
+    ctrl('p');
+    expect(page.reload).toHaveBeenCalledOnce();
+    expect(page.reloadIgnoringCache).toHaveBeenCalledOnce();
+    expect(page.toggleDevTools).toHaveBeenCalledOnce();
+    expect(page.print).toHaveBeenCalledOnce();
+    ctrl('n', true);
+    expect(browser.openPrivate).toHaveBeenCalledOnce();
+    ctrl('t', false, toolbar);
+    expect(browser.tabs.active).toBe(2);
+    ctrl('PageUp', false, toolbar);
+    expect(browser.tabs.active).toBe(1);
+    ctrl('9');
+    expect(browser.tabs.active).toBe(2);
+    ctrl('Tab', true, toolbar);
+    expect(browser.tabs.active).toBe(1);
+  });
+
+  it('shares services until the last regular window closes', () => {
+    const second = new Browser(false, browser.tabs.profile, shields as unknown as NyxBlockingContext, vi.fn());
+    expect(second.extensions).toBe(browser.extensions);
+    expect(second.downloads).toBe(browser.downloads);
+    expect(ses.listenerCount('will-download')).toBe(1);
+    second.win.emit('closed');
+    expect(ses.protocol.unhandle).not.toHaveBeenCalled();
+    expect(ses.listenerCount('will-download')).toBe(1);
   });
 
   it('coalesces 100 requests into one latest snapshot and flushes user actions immediately', () => {

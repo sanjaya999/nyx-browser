@@ -52,6 +52,10 @@ export class ExtensionManager {
   constructor(private session: Session, private profile: Storage, private owner: BrowserWindow,
     private refresh: () => void) {}
 
+  replaceOwner(closed: BrowserWindow, next: BrowserWindow) {
+    if (this.owner === closed) this.owner = next;
+  }
+
   state(): ExtensionPanel {
     const entries = this.profile.extensions.map(({ id, name, version }) => {
       const ext = this.session.extensions.getExtension(id);
@@ -66,7 +70,7 @@ export class ExtensionManager {
     this.busy = true;
     try {
       for (const entry of this.profile.extensions) {
-        if (!entry.enabled || this.owner.isDestroyed()) continue;
+        if (!entry.enabled || this.owner.isDestroyed() || this.session.extensions.getExtension(entry.id)) continue;
         try {
           const current = await inspectFolder(entry.directory);
           if (current.digest !== entry.digest || current.directory !== entry.directory) throw new Error();
@@ -136,8 +140,9 @@ export class ExtensionManager {
     try { await popup.loadURL(target); } catch (error) { popup.destroy(); throw error; }
   }
 
-  async run(action: ExtensionAction, id: string) {
-    if (this.busy || !this.session.isPersistent() || this.owner.isDestroyed()) return;
+  async run(action: ExtensionAction, id: string, owner = this.owner) {
+    if (this.busy || !this.session.isPersistent() || owner.isDestroyed()) return;
+    this.owner = owner;
     this.busy = true;
     this.notice = '';
     this.refresh();

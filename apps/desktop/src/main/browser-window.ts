@@ -10,7 +10,12 @@ import { Storage } from './storage';
 import type { NyxBlockingContext } from './shields';
 import { TabManager } from './tab-manager';
 import { PlaybackTray } from './tray';
+import type { Updater } from './updates';
 import { HOME, hostname } from './url';
+
+const sessions = new WeakMap<Electron.Session, {
+  windows: Set<Browser>; downloads: Downloads; extensions?: ExtensionManager;
+}>();
 
 export class Browser {
   readonly win = new BrowserWindow({
@@ -30,14 +35,15 @@ export class Browser {
   private pending?: ReturnType<typeof setTimeout>;
 
   constructor(readonly incognito: boolean, profile: Storage, shields: NyxBlockingContext,
-    readonly openPrivate: () => void) {
+    readonly openPrivate: () => void, readonly openNormal?: () => void, readonly updater?: Updater) {
     const ses = session.fromPartition(incognito ? 'nyx-private-' + randomUUID() : 'persist:nyx');
     shields.attach(ses, profile);
     ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
     ses.setPermissionCheckHandler(() => false);
     ses.setDevicePermissionHandler(() => false);
     ses.setDisplayMediaRequestHandler((_request, respond) => respond(null));
-    ses.protocol.handle('nyx', request => {
+    let shared = sessions.get(ses);
+    if (!shared) ses.protocol.handle('nyx', request => {
       if (request.url !== HOME) return new Response('', { status: 404 });
       return new Response(`<!doctype html><meta charset="utf-8"><title>New tab</title>
         <style>body{background:radial-gradient(ellipse at 50% 30%,#20243a,#101114 65%);color:#eff0fa;
@@ -52,11 +58,17 @@ export class Browser {
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     this.tabs = new TabManager(win, ses, profile, shields, this.refresh, this.shortcuts);
     this.tray = new PlaybackTray(this.tabs);
-    this.downloads = new Downloads(ses, this.refresh);
-    if (!incognito) {
-      this.extensions = new ExtensionManager(ses, profile, win, this.refresh);
-      void this.extensions.restore();
+    if (!shared) {
+      const windows = new Set<Browser>();
+      const refresh = () => { for (const b of windows) b.refresh(); };
+      shared = { windows, downloads: new Downloads(ses, refresh),
+        extensions: incognito ? undefined : new ExtensionManager(ses, profile, win, refresh) };
+      sessions.set(ses, shared);
+      void shared.extensions?.restore();
     }
+    shared.windows.add(this);
+    this.downloads = shared.downloads;
+    this.extensions = shared.extensions;
     this.shortcuts(win.webContents);
     this.tabs.memory.start(() => {
       const policy = pressurePolicy(systemFreeMB());
@@ -68,9 +80,15 @@ export class Browser {
     win.once('closed', () => {
       this.disposed = true;
       clearTimeout(this.pending);
-      this.downloads.dispose();
       this.tabs.dispose();
-      ses.protocol.unhandle('nyx');
+      shared.windows.delete(this);
+      const remaining = shared.windows.values().next().value;
+      if (remaining) shared.extensions?.replaceOwner(win, remaining.win);
+      else {
+        this.downloads.dispose();
+        ses.protocol.unhandle('nyx');
+        sessions.delete(ses);
+      }
       if (incognito) void ses.clearStorageData();
     });
     void win.loadFile(join(__dirname, '../renderer/index.html'));
@@ -82,18 +100,35 @@ export class Browser {
       if (input.type !== 'keyDown') return;
       const t = this.tabs;
       const key = input.key.toLowerCase();
-      const commands: Record<string, () => void> = {
-        l: () => t.focusAddress(), t: () => input.shift ? t.reopen() : t.create(),
-        w: () => t.close(t.active), f: () => t.setFind(true), r: () => t.wc.reload(),
-        h: () => { t.panel = 'history'; }, j: () => { t.panel = 'downloads'; },
-        n: this.openPrivate, tab: () => {
-          const ids = [...t.tabs.keys()];
-          t.select(ids[(ids.indexOf(t.active) + (input.shift ? -1 : 1) + ids.length) % ids.length]);
-        },
+      if (input.alt || input.meta || !t.current) return;
+      if (!input.control && !['escape', 'f5', 'f12'].includes(key)) return;
+      const cycle = (step: number) => {
+        const ids = [...t.tabs.keys()];
+        t.select(ids[(ids.indexOf(t.active) + step + ids.length) % ids.length]);
       };
-      const command = input.control && Object.hasOwn(commands, key) ? commands[key]
+      const zoom = (step: number) => t.wc.setZoomLevel(step
+        ? Math.max(-6, Math.min(8, t.wc.getZoomLevel() + step)) : 0);
+      const commands: Record<string, (() => void) | undefined> = {
+        l: () => t.focusAddress(), k: () => t.focusAddress(), t: () => t.create(),
+        w: () => t.close(t.active), f: () => t.setFind(true), r: () => t.current.error ? t.navigate(t.current.url) : t.wc.reload(),
+        h: () => { t.panel = 'history'; }, j: () => { t.panel = 'downloads'; },
+        d: () => t.toggleBookmark(), p: () => t.wc.print(), ',': () => { t.panel = 'settings'; },
+        n: this.openNormal, tab: () => cycle(1), pageup: () => cycle(-1), pagedown: () => cycle(1),
+        '0': () => zoom(0), '=': () => zoom(1), '+': () => zoom(1), '-': () => zoom(-1),
+        f5: () => t.wc.reloadIgnoringCache(),
+      };
+      const shifted: typeof commands = {
+        n: this.openPrivate, t: () => t.reopen(), tab: () => cycle(-1), i: () => t.wc.toggleDevTools(),
+        r: () => t.wc.reloadIgnoringCache(), o: () => { t.panel = 'bookmarks'; },
+        '+': () => zoom(1), '=': () => zoom(1),
+      };
+      const bindings = input.shift ? shifted : commands;
+      const command = input.control && !input.shift && /^[1-9]$/.test(key) ? () => {
+        const id = [...t.tabs.keys()].at(key === '9' ? -1 : Number(key) - 1);
+        if (id !== undefined) t.select(id);
+      } : input.control && Object.hasOwn(bindings, key) ? bindings[key]
         : key === 'escape' ? () => { if (t.find) t.setFind(false); else t.panel = null; }
-        : key === 'f12' || (input.control && input.shift && key === 'i') ? () => t.wc.toggleDevTools()
+        : key === 'f12' ? () => t.wc.toggleDevTools()
         : key === 'f5' ? () => t.wc.reload() : undefined;
       if (command) { e.preventDefault(); command(); this.refreshNow(); }
     });
@@ -129,6 +164,7 @@ export class Browser {
     const p = t.profile;
     const loginSite = this.incognito || t.current.error ? '' : loginOrigin(t.current.url);
     const state: BrowserState = {
+      updates: this.updater?.state,
       extensions: t.panel === 'extensions' ? this.extensions?.state() : undefined,
       suggestions: p.settings.suggestions, rememberHistory: p.settings.rememberHistory, autofill: p.settings.autofill,
       failure: t.current.error ? pageFailure(t.current.error) : undefined,
