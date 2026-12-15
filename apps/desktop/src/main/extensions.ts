@@ -1,4 +1,5 @@
-import { BrowserWindow, dialog, type Extension, type Session } from 'electron';
+import { fetchCrx, isNewer, removeManaged, stageCrx } from './web-store';
+import { app, BrowserWindow, dialog, type Extension, type Session } from 'electron';
 import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -30,7 +31,13 @@ export async function inspectFolder(folder: string) {
   const digest = createHash('sha256').update(raw).digest('hex');
   const key = typeof manifest.key === 'string' ? createHash('sha256').update(Buffer.from(manifest.key, 'base64')).digest('hex') : '';
   const name = manifest.name.replace(/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 120);
-  return { directory, digest, key, name, permissions: [...permissions] };
+  if (!/^\d{1,5}(\.\d{1,5}){0,3}$/.test(manifest.version)) throw Error('Invalid version');
+  const unsupported = [...permissions].filter(p => ['cookies', 'sidePanel', 'nativeMessaging', 'identity'].includes(p));
+  return { directory, digest, key, name, permissions: [...permissions], version: manifest.version as string, unsupported };
+}
+
+function compatibility(unsupported?: string[]) {
+  return unsupported?.length ? 'Unsupported APIs in Nyx: ' + unsupported.join(', ') + '. This extension may not work.\n\n' : '';
 }
 
 export function extensionPage(extension: Extension, kind: 'popup' | 'options') {
@@ -52,17 +59,120 @@ export class ExtensionManager {
   constructor(private session: Session, private profile: Storage, private owner: BrowserWindow,
     private refresh: () => void) {}
 
+  private timers: NodeJS.Timeout[] = [];
+  private disposed = false;
+
+  startUpdates() {
+    const check = async () => {
+      for (const entry of [...this.profile.extensions]) {
+        if (this.disposed || !this.profile.settings.extensionUpdates || this.busy) return;
+        if (entry.source !== 'store' || !entry.enabled || !this.session.extensions.getExtension(entry.id)) continue;
+        await this.upgrade(entry, true);
+      }
+    };
+    this.timers.push(setTimeout(check, 60_000).unref(), setInterval(check, 86_400_000).unref());
+  }
+
+  dispose() {
+    this.disposed = true;
+    for (const timer of this.timers) clearTimeout(timer);
+  }
+
+  private get root() { return join(app.getPath('userData'), 'NyxExtensions'); }
+
+  private async upgrade(previous: SavedExtension, automatic: boolean) {
+    if (automatic) this.busy = true;
+    try {
+      const data = await fetchCrx(previous.id, previous.version);
+      if (!data) {
+        if (!automatic) this.notice = 'Already up to date.';
+        return;
+      }
+      await this.installPackage(data, previous.id, previous, automatic);
+    } catch {
+      if (!automatic) this.notice = 'Could not verify the update. Try again later.';
+    } finally {
+      if (automatic) this.busy = false;
+      this.refresh();
+    }
+  }
+
+  private async installPackage(data: Buffer, storeId?: string, previous?: SavedExtension, automatic = false) {
+    const stage = await stageCrx(data, this.root, storeId);
+    let keep = false;
+    try {
+      if (this.disposed || this.owner.isDestroyed()) return;
+      if (this.profile.extensions.some(e => e !== previous && e.id === stage.id)) {
+        this.notice = 'Already installed. Manage the extension below.';
+        return;
+      }
+      const info = await inspectFolder(stage.directory);
+      if (previous && !isNewer(info.version, previous.version)) {
+        if (!automatic) this.notice = 'Already up to date.';
+        return;
+      }
+      if (previous && previous.key !== info.key) throw Error('Signing key changed');
+      if (automatic && previous) {
+        const old = await inspectFolder(previous.directory);
+        if (old.digest !== previous.digest || info.permissions.some(p => !old.permissions.includes(p))) {
+          this.failures.set(previous.id, 'Update needs review. Choose Check for update to review permissions.');
+          return;
+        }
+        if (!this.profile.settings.extensionUpdates) return;
+      } else {
+        const review = await dialog.showMessageBox(this.owner, {
+          type: 'warning', title: 'Review extension',
+          message: (previous ? 'Update ' : 'Add ') + info.name + ' ' + info.version + '?',
+          detail: (storeId ? 'Verified Chrome Web Store package' : 'Local CRX signed by its developer. Store origin unverified.') +
+            '\nID ' + stage.id + '\n\n' + compatibility(info.unsupported) +
+            'Extensions can read and change data on sites they access. Only install extensions you trust.\n\n' +
+            'Requested permissions and site access (including optional)\n' + (info.permissions.join(', ') || 'None declared'),
+          buttons: ['Cancel', previous ? 'Update extension' : 'Add extension'], defaultId: 0, cancelId: 0,
+        });
+        if (review.response !== 1) return;
+      }
+      if (this.disposed || this.owner.isDestroyed() || (await inspectFolder(stage.directory)).digest !== info.digest) return;
+      const api = this.session.extensions;
+      const oldDirectory = previous?.directory;
+      const wasEnabled = !!previous && !!api.getExtension(stage.id);
+      if (wasEnabled) {
+        this.pages.get(stage.id)?.destroy();
+        api.removeExtension(stage.id);
+      }
+      const snapshot = this.profile.extensions;
+      try {
+        const ext = await this.load(stage.directory, stage.id);
+        const saved: SavedExtension = { id: stage.id, directory: stage.directory, key: info.key, digest: info.digest,
+          name: ext.name, version: ext.version, enabled: true, source: storeId ? 'store' : 'crx', unsupported: info.unsupported };
+        this.profile.extensions = previous ? snapshot.map(e => e === previous ? saved : e) : [...snapshot, saved];
+        this.profile.save();
+        keep = true;
+      } catch (error) {
+        this.profile.extensions = snapshot;
+        if (api.getExtension(stage.id)) api.removeExtension(stage.id);
+        if (wasEnabled && previous && (await inspectFolder(previous.directory)).digest === previous.digest)
+          await this.load(previous.directory, stage.id);
+        throw error;
+      }
+      this.failures.delete(stage.id);
+      this.notice = (previous ? 'Updated. ' : 'Added. ') + 'Reload open tabs to apply changes.';
+      if (oldDirectory) await removeManaged(this.root, oldDirectory, stage.id).catch(() => {});
+    } finally {
+      if (!keep) await removeManaged(this.root, stage.directory, stage.id);
+    }
+  }
+
   replaceOwner(closed: BrowserWindow, next: BrowserWindow) {
     if (this.owner === closed) this.owner = next;
   }
 
   state(): ExtensionPanel {
-    const entries = this.profile.extensions.map(({ id, name, version }) => {
+    const entries = this.profile.extensions.map(({ id, name, version, source, unsupported }) => {
       const ext = this.session.extensions.getExtension(id);
-      return { id, name, version, enabled: !!ext, error: this.failures.get(id),
+      return { id, name, version, source, enabled: !!ext, error: this.failures.get(id) || compatibility(unsupported),
         popup: !!ext && !!extensionPage(ext, 'popup'), options: !!ext && !!extensionPage(ext, 'options') };
     });
-    return { entries, busy: this.busy, notice: this.notice };
+    return { entries, automatic: this.profile.settings.extensionUpdates, busy: this.busy, notice: this.notice };
   }
 
   async restore() {
@@ -105,7 +215,7 @@ export class ExtensionManager {
     }
     const review = await dialog.showMessageBox(this.owner, {
       type: 'warning', message: 'Load ' + info.name + '?', title: 'Review extension',
-      detail: 'Only load folders you trust. Extensions can read or change sites you visit. Code runs from this folder and can change outside Nyx.\n\n' +
+      detail: compatibility(info.unsupported) + 'Only load folders you trust. Extensions can read or change sites you visit. Code runs from this folder and can change outside Nyx.\n\n' +
         info.directory + '\n\nRequested permissions and site access (including optional)\n' +
         (info.permissions.join(', ') || 'None declared'),
       buttons: ['Cancel', 'Load extension'], defaultId: 0, cancelId: 0,
@@ -114,7 +224,7 @@ export class ExtensionManager {
     if ((await inspectFolder(info.directory)).digest !== info.digest) throw new Error('Manifest changed');
     const ext = await this.load(info.directory, previous?.id);
     const entry: SavedExtension = { id: ext.id, name: ext.name, version: ext.version, directory: info.directory,
-      digest: info.digest, key: info.key, enabled: true };
+      digest: info.digest, key: info.key, enabled: true, unsupported: info.unsupported };
     if (previous) Object.assign(previous, entry);
     else this.profile.extensions.push(entry);
     this.failures.delete(ext.id);
@@ -147,6 +257,22 @@ export class ExtensionManager {
     this.notice = '';
     this.refresh();
     try {
+      if (action === 'store') {
+        const data = await fetchCrx(id);
+        if (!data) throw Error('Missing package');
+        await this.installPackage(data, id);
+        return;
+      }
+      if (action === 'crx') {
+        const choice = await dialog.showOpenDialog(this.owner, { title: 'Select signed CRX3 package',
+          properties: ['openFile'], filters: [{ name: 'Chrome extension', extensions: ['crx'] }] });
+        if (choice.canceled || !choice.filePaths[0]) return;
+        const file = choice.filePaths[0];
+        const details = await stat(file);
+        if (!details.isFile() || details.size > 64 * 1024 * 1024) throw Error('Invalid package');
+        await this.installPackage(await readFile(file));
+        return;
+      }
       if (action === 'install') {
         const choice = await dialog.showOpenDialog(this.owner, {
           title: 'Select the folder containing manifest.json', properties: ['openDirectory'],
@@ -157,9 +283,21 @@ export class ExtensionManager {
       const entry = this.profile.extensions.find(e => e.id === id);
       if (!entry) return;
       const api = this.session.extensions;
+      if (action === 'upgrade' && entry.source === 'store' && api.getExtension(id)) {
+        await this.upgrade(entry, false);
+        return;
+      }
       if (action === 'popup' || action === 'options') return await this.openPage(id, action);
       if (action === 'enable') {
-        if (!api.getExtension(id)) await this.approve(entry.directory, entry);
+        if (api.getExtension(id)) return;
+        if (entry.source) {
+          const current = await inspectFolder(entry.directory);
+          if (current.digest !== entry.digest || current.directory !== entry.directory) throw Error('Changed package');
+          await this.load(entry.directory, id);
+          entry.enabled = true;
+          this.failures.delete(id);
+          this.profile.save();
+        } else await this.approve(entry.directory, entry);
         return;
       }
       if (action !== 'disable' && action !== 'remove') return;
@@ -169,9 +307,12 @@ export class ExtensionManager {
       if (action === 'remove') this.profile.extensions = this.profile.extensions.filter(e => e !== entry);
       this.failures.delete(id);
       this.profile.save();
+      if (action === 'remove' && entry.source) await removeManaged(this.root, entry.directory, id);
       this.notice = 'Reload open tabs to clear changes made by this extension.';
     } catch {
-      this.notice = 'Could not load the extension. Check the unpacked folder, manifest and Electron compatibility.';
+      this.notice = action === 'store' || action === 'crx'
+        ? 'Could not download, verify or load the signed CRX3 package. Check your connection and extension compatibility.'
+        : 'Could not load the extension. Check the unpacked folder, manifest and Electron compatibility.';
     } finally { this.busy = false; this.refresh(); }
   }
 }

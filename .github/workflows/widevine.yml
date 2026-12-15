@@ -1,0 +1,76 @@
+name: Widevine desktop test builds
+on:
+  workflow_dispatch:
+  push:
+    branches: [staging]
+    paths:
+      - .github/workflows/widevine.yml
+      - apps/desktop/src/main/widevine.ts
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            platform: linux
+            sha: e935b347a661ad4f12714fae91bdc63d3be650bc2742d20485114f13a600914f
+          - os: windows-latest
+            platform: win32
+            sha: 395da63f026e8327dee5dde28f493290ffd8ef6fa7b428dc46fbcd5ab9913dc5
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fetch pinned castLabs ECS runtime
+        run: |
+          curl --fail --location --retry 3 "https://github.com/castlabs/electron-releases/releases/download/v45.5.0%2Bwvcus/electron-v45.5.0%2Bwvcus-${{ matrix.platform }}-x64.zip" -o apps/desktop/ecs.zip
+          echo "${{ matrix.sha }}  apps/desktop/ecs.zip" | sha256sum --check -
+      - name: Build Nyx
+        env:
+          NYX_FILTERS: live
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: |
+          npm install --no-audit --no-fund
+          npm run build:core
+          npm run build:rules
+          mkdir -p apps/desktop/resources/filters
+          cp -r packages/adblock-core/dist/bundle/* apps/desktop/resources/filters/
+          npm run build:desktop
+          cd apps/desktop
+          npx --no-install electron-builder --x64 --dir --publish never -c.electronDist=ecs.zip -c.electronVersion=45.5.0 -c.productName="Nyx Widevine Test" -c.appId=com.nyx.browser.widevinetest
+      - name: Check sandboxed Linux media keys after first-launch provisioning
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb >/dev/null
+          for attempt in 1 2; do
+            xvfb-run -a bash -c '
+              apps/desktop/release/linux-unpacked/nyx-browser --disable-gpu >"probe-$1.log" 2>&1 &
+              pid=$!
+              trap "kill $pid 2>/dev/null || true" EXIT
+              for i in {1..60}; do
+                kill -0 "$pid" || break
+                grep -q NYX_WIDEVINE= "probe-$1.log" && break
+                sleep 1
+              done
+              cat "probe-$1.log"
+            ' _ "$attempt"
+            if grep -q NYX_WIDEVINE=ready "probe-$attempt.log"; then break; fi
+          done
+          grep -q NYX_WIDEVINE=ready probe-*.log
+      - name: Upload experimental runtime separately from release packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyx-widevine-test-${{ matrix.platform }}
+          path: apps/desktop/release/*-unpacked/
+          retention-days: 7
+          if-no-files-found: error

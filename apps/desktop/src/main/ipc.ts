@@ -1,3 +1,4 @@
+import { listingId } from './web-store';
 import { loginOrigin, readLogin, saveLogin, vaultAvailable } from './logins';
 import { app, dialog, ipcMain } from 'electron';
 import type { Browser } from './browser-window';
@@ -69,8 +70,22 @@ export function installIPC(windows: Set<Browser>) {
       case 'autoUpdate':
         if (!browser.incognito && t.panel === 'updates' && typeof arg === 'boolean') browser.updater?.automatic(arg);
         return;
+      case 'addListing':
+        if (!browser.incognito && !t.current.error && typeof arg === 'string' && listingId(t.wc.getURL()) === arg) {
+          t.panel = 'extensions';
+          browser.refreshNow();
+          if (!p.extensions.some(entry => entry.id === arg)) void browser.extensions?.run('store', arg, browser.win);
+        }
+        return;
+      case 'extensionUpdates':
+        if (!browser.incognito && t.panel === 'extensions' && typeof arg === 'boolean') {
+          p.settings.extensionUpdates = arg;
+          p.save();
+        }
+        break;
       case 'extension':
         if (!browser.incognito && t.panel === 'extensions' && typeof forward === 'string') {
+          if (arg === 'store') return; // requires a verified active listing through addListing
           void browser.extensions?.run(arg, forward, browser.win);
         }
         return;
@@ -102,6 +117,7 @@ export function installIPC(windows: Set<Browser>) {
         }
         break;
       }
+      case 'mediaProbe': console.info('NYX_WIDEVINE=' + (arg === true ? 'ready' : 'unavailable')); return;
       case 'toolbarReady': console.info('NYX_TOOLBAR_READY=ok'); return;
       case 'ready': t.focusAddress(); browser.refreshMemory(); break;
       case 'new': t.create(); break;

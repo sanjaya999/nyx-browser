@@ -6,6 +6,7 @@
   const field = (id: string) => $<HTMLInputElement>('#' + id);
   const url = field('url'), query = field('query'), filter = field('filter');
   const paths: Record<string, string> = {
+    extensions: 'M9 3H4v6a3 3 0 1 0 0 6v5h5a3 3 0 1 1 6 0h5v-5a3 3 0 1 0 0-6V3h-5a3 3 0 1 0-6 0Z',
     offline: 'M3 3l18 18M5 7l-3 2m7-4q7-1 13 4M5 12l4-2m5 0 5 2M8 15q4-3 8 0M12 18v.3',
     key: 'M14 10a5 5 0 1 0-4 4l2 2h3v3h3v2h4v-4zM7 7h.1',
     plus: 'M5 12h14M12 5v14', close: 'M6 6l12 12M18 6 6 18',
@@ -65,11 +66,14 @@
   $('#sleeping').append(sleepingCount);
   let lastTabs = '';
   let lastPanel = '';
-  const panels: Panel[] = ['menu', 'passwords', 'shields', 'bookmarks', 'history', 'downloads'];
+  const panels: Panel[] = ['menu', 'extensions', 'passwords', 'shields', 'bookmarks', 'history', 'downloads'];
   for (const panel of panels) btn(panel).onclick = () => send('panel', state.panel === panel ? null : panel);
   for (const id of ['new','private','reopen','back','forward','reload','bookmark'] as const)
     btn(id).onclick = () => send(id);
   for (const id of ['previous','toggle','next'] as const) btn(id).onclick = () => send('media', id);
+  btn('add-listing').onclick = () => {
+    if (state.listing) send('addListing', state.listing.id);
+  };
   btn('memory').onclick = () => send('panel', 'shields');
   btn('leave-error').onclick = () => active.back ? send('back') : send('navigate', 'nyx://newtab/');
   btn('retry').onclick = () => send('reload');
@@ -220,15 +224,26 @@
       if (!manager) { items.append(node('p', 'Extensions are unavailable in private windows.')); return; }
       const control = (label: string, action: ExtensionAction, id = '') => {
         const b = button(label, () => {
-          if (action !== 'remove' || confirm('Remove this extension from Nyx? Its folder will stay on disk.'))
+          if (action !== 'remove' || confirm('Remove this extension from Nyx? Unpacked source folders will stay on disk.'))
             send('extension', action, id);
         });
         b.disabled = manager.busy;
         return b;
       };
-      const install = control('Load unpacked extension', 'install');
-      install.className = 'action-btn';
-      items.append(install, node('p', 'Choose a trusted folder containing manifest.json. Keep it in place. Some Chrome APIs are unsupported.'));
+      const store = button('Browse Chrome Web Store', () => {
+        send('panel', null);
+        send('new');
+        send('navigate', 'https://chromewebstore.google.com/category/extensions');
+      });
+      store.className = 'action-btn';
+      items.append(store, node('p', 'On an extension listing, choose Add to Nyx beside the address bar. Some Chrome APIs are unavailable.'));
+      if (state.listing && !state.listing.installed) {
+        const add = button('Add to Nyx', () => btn('add-listing').click());
+        add.disabled = manager.busy;
+        items.append(add);
+      }
+      items.append(control('Install signed CRX…', 'crx'), control('Load unpacked extension', 'install'),
+        checkbox('Auto-update store extensions', manager.automatic, enabled => send('extensionUpdates', enabled)));
       if (manager.busy || manager.notice) {
         const info = node('p', manager.busy ? 'Working…' : manager.notice);
         info.setAttribute('role', 'status');
@@ -241,6 +256,7 @@
         card.append(node('strong', e.name), node('small', e.version + (e.enabled ? ' · Enabled' : ' · Disabled')));
         if (e.error) card.append(node('p', e.error));
         if (e.popup) actions.append(control('Open', 'popup', e.id));
+        if (e.source === 'store' && e.enabled) actions.append(control('Check for update', 'upgrade', e.id));
         if (e.options) actions.append(control('Options', 'options', e.id));
         actions.append(e.enabled ? control('Disable', 'disable', e.id) : control('Enable', 'enable', e.id),
           control('Remove', 'remove', e.id));
@@ -274,6 +290,8 @@
           node('p', 'Nyx requires sandboxed renderers, isolates site processes and blocks insecure connections outside loopback. These protections stay on when Shields is off.'));
       }
       if (panel === 'settings' && !state.private) {
+        items.append(node('h3', 'Widevine protected media'), node('p', state.widevine));
+        if (mediaStatus) items.append(node('p', mediaStatus));
         items.append(checkbox('Save history', state.rememberHistory, v => send('rememberHistory', v)),
           checkbox('Suggest history and bookmarks', state.suggestions, v => send('suggestions', v)),
           checkbox('Save and fill passwords', state.autofill, v => send('autofill', v)));
@@ -347,6 +365,21 @@
   }
 
   filter.oninput = drawPanel;
+  let mediaStatus = '';
+  async function probeWidevine() {
+    try {
+      const access = await navigator.requestMediaKeySystemAccess('com.widevine.alpha', [{
+        initDataTypes: ['cenc'], videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' }],
+      }, { initDataTypes: ['webm'], videoCapabilities: [{ contentType: 'video/webm; codecs="vp9"' }] }]);
+      await access.createMediaKeys();
+      mediaStatus = 'Media keys ready. Playback depends on the service.';
+      send('mediaProbe', true);
+    } catch {
+      mediaStatus = 'Media keys unavailable. Restart Nyx after first installation.';
+      send('mediaProbe', false);
+    }
+    if (state.panel === 'settings') drawPanel();
+  }
   let toolbarReady = false;
   subscribe(next => {
     const switched = state?.active !== next.active;
@@ -356,7 +389,9 @@
       filter.value = '';
       purgeResult = '';
     }
+    const probe = next.widevine.startsWith('Installed ') && state?.widevine !== next.widevine;
     state = next;
+    if (probe && !state.private) void probeWidevine();
     active = state.tabs.find(t => t.id === state.active)!;
     const tabsKey = JSON.stringify([state.active, state.player?.id,
       state.tabs.map(t => [t.id, t.title, t.url, t.icon, t.error, t.audible, t.muted, t.sleeping])]);
@@ -380,6 +415,10 @@
       btn('leave-error').textContent = active.back ? 'Go back' : 'New tab';
     }
     $('#security').replaceChildren(icon(active.url.startsWith('https:') && !active.loading && !active.error ? 'lock' : 'search'));
+    btn('add-listing').hidden = !state.listing;
+    btn('add-listing').textContent = state.listing?.installed ? 'Manage extension' : 'Add to Nyx';
+    btn('add-listing').disabled = !!state.extensions?.busy;
+    btn('extensions').hidden = state.private;
     const hasUpdate = state.updates?.status === 'available' || state.updates?.status === 'ready';
     btn('menu').classList.toggle('has-update', hasUpdate);
     btn('menu').title = hasUpdate ? 'Menu · Update available' : 'Menu';
@@ -408,8 +447,8 @@
     const panelKey = JSON.stringify([state.panel, state.panel === 'menu' ? null : state.panel === 'passwords'
       ? [state.loginSite, state.accounts, state.vault, state.autofill]
       : state.panel === 'settings' || state.panel === 'shields'
-      ? [active.url, state.mode, state.keepAlive, state.tray, state.memorySaver, state.engine, state.suggestions, state.rememberHistory, state.autofill]
-      : state.panel && state[state.panel]]);
+      ? [state.widevine, active.url, state.mode, state.keepAlive, state.tray, state.memorySaver, state.engine, state.suggestions, state.rememberHistory, state.autofill]
+      : state.panel === 'extensions' ? [state.extensions, state.listing] : state.panel && state[state.panel]]);
     const panelChanged = panelKey !== lastPanel;
     if (panelChanged) {
       lastPanel = panelKey;

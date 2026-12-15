@@ -1,7 +1,7 @@
 {
   "name": "@nyx/desktop",
   "productName": "Nyx Browser",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Nyx Browser with site shields and background audio",
   "author": "Nyx Browser <maintainers@nyx.browser>",
   "homepage": "https://github.com/sanjaya999/nyx-browser",
@@ -16,16 +16,18 @@
     "pack:win": "electron-builder --win nsis portable --x64 --publish never"
   },
   "dependencies": {
-    "@nyx/adblock-core": "*",
     "@ghostery/adblocker": "2.20.3",
     "@ghostery/adblocker-electron": "2.20.3",
-    "@ghostery/adblocker-electron-preload": "2.20.3"
+    "@ghostery/adblocker-electron-preload": "2.20.3",
+    "@nyx/adblock-core": "*",
+    "yauzl": "3.4.0"
   },
   "devDependencies": {
+    "@types/node": "24.0.0",
+    "@types/yauzl": "3.4.0",
     "electron": "45.7.0",
     "electron-builder": "26.18.0",
     "typescript": "5.8.3",
-    "vitest": "3.2.4",
-    "@types/node": "24.0.0"
+    "vitest": "3.2.4"
   }
 }

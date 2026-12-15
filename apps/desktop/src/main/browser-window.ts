@@ -1,3 +1,5 @@
+import { widevineStatus } from './widevine';
+import { listingId } from './web-store';
 import { shellAsset, shellURL } from './shell-assets';
 import { app, BrowserWindow, dialog, session, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
@@ -68,6 +70,7 @@ export class Browser {
         extensions: incognito ? undefined : new ExtensionManager(ses, profile, win, refresh) };
       sessions.set(ses, shared);
       void shared.extensions?.restore();
+      if (app.isPackaged) shared.extensions?.startUpdates();
     }
     shared.windows.add(this);
     this.downloads = shared.downloads;
@@ -89,6 +92,7 @@ export class Browser {
       const remaining = shared.windows.values().next().value;
       if (remaining) shared.extensions?.replaceOwner(win, remaining.win);
       else {
+        shared.extensions?.dispose();
         this.downloads.dispose();
         ses.protocol.unhandle('nyx');
         sessions.delete(ses);
@@ -172,8 +176,10 @@ export class Browser {
     this.tray.update();
     const p = t.profile;
     const loginSite = this.incognito || t.current.error ? '' : loginOrigin(t.current.url);
+    const listing = !this.incognito && !t.current.error && listingId(t.current.url);
     const state: BrowserState = {
-      updates: this.updater?.state,
+      listing: listing ? { id: listing, installed: p.extensions.some(e => e.id === listing) } : undefined,
+      widevine: widevineStatus, updates: this.updater?.state,
       extensions: t.panel === 'extensions' ? this.extensions?.state() : undefined,
       suggestions: p.settings.suggestions, rememberHistory: p.settings.rememberHistory, autofill: p.settings.autofill,
       failure: t.current.error ? pageFailure(t.current.error) : undefined,

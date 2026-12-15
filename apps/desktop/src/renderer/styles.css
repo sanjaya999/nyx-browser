@@ -196,3 +196,9 @@ body:has(#finder:not([hidden])) main { height: calc(100vh - var(--chrome-h) - 40
 .extension-actions button { background: var(--hover); color: #c9cfff }
 #menu.has-update { position: relative; }
 #menu.has-update::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #73e1bb; }
+
+#add-listing {
+  background: var(--accent); color: #101224; font-weight: 650; font-size: 12px;
+  padding: 0 13px; border-radius: 16px; white-space: nowrap;
+}
+#add-listing:hover { background: #afb7ff }

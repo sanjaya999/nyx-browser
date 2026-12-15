@@ -1,4 +1,5 @@
 import './flags';
+import { prepareWidevine } from './widevine';
 import { unsafeSwitches } from './security';
 import { app, dialog, protocol, session } from 'electron';
 import { Browser } from './browser-window';
@@ -43,13 +44,21 @@ if (unsafeSwitches.some(flag => app.commandLine.hasSwitch(flag))) {
     else openNormal?.();
   });
   app.on('window-all-closed', () => app.quit());
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
+    const { components } = require('electron');
+    await prepareWidevine(components, () => {
+      for (const b of windows) b.refresh();
+    });
     app.setAppUserModelId('com.nyx.browser');
     const profile = new Storage(app.getPath('userData'));
     const shields = new NyxBlockingContext(id => {
       for (const b of windows) if (b.tabs.hasWebContents(id)) b.refresh();
     });
     shields.attach(session.defaultSession, profile);
+    const regular = session.fromPartition('persist:nyx');
+    for (const type of ['frame', 'service-worker'] as const) {
+      regular.registerPreloadScript({ type, filePath: require.resolve('../preload/extension-api') });
+    }
     const updater = new Updater(profile, () => {
       for (const b of windows) if (!b.incognito) b.refresh();
     });
