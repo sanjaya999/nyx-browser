@@ -49,6 +49,7 @@ vi.mock('electron', async () => {
   }
   const ses = Object.assign(new EventEmitter(), {
     protocol: { handle: vi.fn(), unhandle: vi.fn() },
+    setDevicePermissionHandler: vi.fn(), setDisplayMediaRequestHandler: vi.fn(),
     setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(),
     clearCodeCaches: vi.fn().mockResolvedValue(undefined),
   });
@@ -121,7 +122,7 @@ describe('desktop memory and state IPC', () => {
 
   it('drops download progress listeners when a window closes', () => {
     const item = Object.assign(new EventEmitter(), {
-      getFilename: () => 'file.zip', getTotalBytes: () => 1024, getReceivedBytes: () => 512,
+      getURLChain: () => ['https://example.org/file.zip'], getFilename: () => 'file.zip', getTotalBytes: () => 1024, getReceivedBytes: () => 512,
     });
     ses.emit('will-download', {}, item);
     item.emit('updated', {}, 'progressing');
@@ -138,11 +139,13 @@ describe('desktop memory and state IPC', () => {
     expect(features).toHaveLength(1);
     expect(features[0][1]?.split(',')).toEqual(expect.arrayContaining([
       'CalculateNativeWinOcclusion', 'IntensiveWakeUpThrottling', 'UseEcoQoSForBackgroundProcess',
-      'BackForwardCache', 'SpareRendererForSitePerProcess',
+      'BackForwardCache',
     ]));
+    expect(calls.some(([flag]) => flag === 'site-per-process')).toBe(true);
+    expect(calls.some(([flag]) => flag === 'renderer-process-limit')).toBe(false);
     expect(Object.fromEntries(calls)).toMatchObject({
       'js-flags': '--max-old-space-size=384 --optimize-for-size',
-      'renderer-process-limit': '6', 'disk-cache-size': '67108864', 'media-cache-size': '33554432',
+      'disk-cache-size': '67108864', 'media-cache-size': '33554432',
     });
   });
 

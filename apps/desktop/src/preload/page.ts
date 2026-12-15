@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer, webFrame } from 'electron';
 
+if (process.isMainFrame) ipcRenderer.send('nyx:renderer-security', process.sandboxed, process.contextIsolated);
+
 function visibility() { void 'nyx-visibility'; }
 function mediaBridge() { void 'nyx-media-bridge'; }
 function defuser() { void 'nyx-yt-defuser'; }
@@ -56,8 +58,13 @@ if (loginEnabled && process.isMainFrame && location.protocol === 'https:') {
       (password && inputs.slice(0, inputs.indexOf(password)).reverse().find(i => i.type === 'text'));
     return { username, password };
   }
+  function sameOriginForm(form: HTMLFormElement) {
+    try { return new URL(form.action || location.href, location.href).origin === location.origin; }
+    catch { return false; }
+  }
   document.addEventListener('submit', e => {
     if (!e.isTrusted || !(e.target instanceof HTMLFormElement) || !navigator.userActivation.hasBeenActive) return;
+    if (!sameOriginForm(e.target)) return;
     const { username, password } = fields(e.target);
     if (password?.value) ipcRenderer.send('nyx:save-login', location.origin, username?.value || '', password.value);
   }, true);
@@ -65,6 +72,7 @@ if (loginEnabled && process.isMainFrame && location.protocol === 'https:') {
     if (login.origin !== location.origin || document.visibilityState !== 'visible') return;
     const target = [...document.forms].find(form => fields(form).password);
     const { username, password } = fields(target || document);
+    if ((password?.form && !sameOriginForm(password.form)) || (username?.form && !sameOriginForm(username.form))) return;
     function fill(input: HTMLInputElement, value: string) {
       input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true }));

@@ -75,6 +75,11 @@ jobs:
         timeout-minutes: 12
         run: npm --workspace=@nyx/desktop run pack:win
 
+      - name: Install Nyx and check Windows renderer startup
+        timeout-minutes: 3
+        shell: pwsh
+        run: ./.github/scripts/windows-smoke.ps1
+
       - name: Upload Windows installers
         uses: actions/upload-artifact@v4
         with:

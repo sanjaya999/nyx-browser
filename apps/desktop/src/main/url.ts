@@ -14,7 +14,8 @@ export function parseAddress(input: string, engine: Engine) {
   if (explicit || /^(?:localhost|\[[\da-f:]+\]|[^\s/:?#]+\.[^\s/:?#]+)(?::\d+)?(?:[/?#]|$)/i.test(value)) {
     try {
       const url = new URL(explicit ? value : 'https://' + value);
-      if (!url.username && !url.password && /^https?:$/.test(url.protocol)) return { url: url.href, implicit: !explicit };
+      if (url.username || url.password) return { url: HOME, implicit: false };
+      if (/^https?:$/.test(url.protocol)) return { url: url.href, implicit: !explicit };
     } catch { /* Search malformed addresses. */ }
   }
   return { implicit: false, url: (engine === 'Google' ? 'https://www.google.com/search?q=' : 'https://duckduckgo.com/?q=') +

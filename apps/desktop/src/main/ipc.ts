@@ -1,10 +1,22 @@
 import { loginOrigin, readLogin, saveLogin, vaultAvailable } from './logins';
-import { dialog, ipcMain } from 'electron';
+import { app, dialog, ipcMain } from 'electron';
 import type { Browser } from './browser-window';
 import { isMode } from './storage';
 import { hostname } from './url';
 
 export function installIPC(windows: Set<Browser>) {
+  ipcMain.on('nyx:renderer-security', (event, sandboxed, isolated) => {
+    if (event.senderFrame !== event.sender.mainFrame) return;
+    const browser = [...windows].find(b => b.win.webContents === event.sender || b.tabs.hasWebContents(event.sender.id));
+    if (!browser) return;
+    if (sandboxed !== true || isolated !== true) {
+      app.exit(1);
+      return;
+    }
+    if (event.sender === browser.win.webContents || event.senderFrame.url === 'nyx://newtab/') {
+      console.info('NYX_PROTECTED_RENDERER=' + (event.sender === browser.win.webContents ? 'shell' : 'tab'));
+    }
+  });
   const prompting = new WeakSet<Browser>();
   ipcMain.on('nyx:save-login', async (event, origin, username, password) => {
     const b = [...windows].find(w => w.tabs.current?.wcId === event.sender.id);

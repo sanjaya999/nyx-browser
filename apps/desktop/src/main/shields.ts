@@ -4,7 +4,8 @@ import { isIP } from 'node:net';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ElectronBlocker, fromElectronDetails } from '@ghostery/adblocker-electron';
-import { cleanUrl, shouldUpgradeToHttps } from '@nyx/adblock-core';
+import { transport } from './security';
+import { cleanUrl } from '@nyx/adblock-core';
 import type { Storage } from './storage';
 import { hostname } from './url';
 
@@ -12,7 +13,6 @@ type Details = Electron.OnBeforeRequestListenerDetails | Electron.OnHeadersRecei
 const { visibilitySpoofExclude }: { visibilitySpoofExclude: string[] } =
   require('@nyx/adblock-core/rules/media-hosts.json');
 const trackingParams = require('@nyx/adblock-core/rules/tracking-params.json');
-const httpsFirst = require('@nyx/adblock-core/rules/https-first.json');
 const network = /^(?:https?|wss?):\/\//i;
 
 function loadEngine() {
@@ -44,8 +44,6 @@ class Aliases {
 export class NyxBlockingContext {
   private engine = loadEngine();
   private profiles = new WeakMap<Session, Storage>();
-  private upgrades = new Map<number, { from: string; to: string }>();
-  private fallbacks = new WeakMap<Session, Set<string>>();
   private counts = new Map<number, number>();
 
   constructor(private changed: (id: number) => void) {
@@ -101,45 +99,14 @@ export class NyxBlockingContext {
     });
   }
 
-  // Only live tab IDs can acquire counters or HTTPS fallback state. Late
-  // requests are still filtered, but cannot recreate a detached tab's entries.
   track(id: number) { this.counts.set(id, 0); }
   count(id: number) { return this.counts.get(id) ?? 0; }
-  forget(id: number) {
-    this.counts.delete(id);
-    this.upgrades.delete(id);
-  }
-
-  committed(id: number) {
-    this.upgrades.delete(id);
-  }
-
-  // Only a bare host or an upgraded HTTP request may fall back.
-  begin(ses: Session, id: number, url: string, implicit: boolean) {
-    this.upgrades.delete(id);
-    if (!implicit) return url;
-    const from = url.replace(/^https:/, 'http:');
-    if (!shouldUpgradeToHttps(from, httpsFirst, this.fallbacks.get(ses))) return from;
-    const profile = this.profiles.get(ses);
-    const to = profile?.mode(hostname(url)) === 'off' ? url : cleanUrl(url, trackingParams).url;
-    if (this.counts.has(id)) this.upgrades.set(id, { from: to.replace(/^https:/, 'http:'), to });
-    return to;
-  }
-
-  fallback(ses: Session, id: number, failed: string, error: string) {
-    const upgrade = this.upgrades.get(id);
-    if (upgrade?.to !== failed || !httpsFirst.fallbackErrors.includes(error.replace(/^net::/, ''))) return;
-    this.upgrades.delete(id);
-    this.fallbacks.get(ses)?.add(hostname(failed));
-    return upgrade.from;
-  }
+  forget(id: number) { this.counts.delete(id); }
 
   attach(ses: Session, profile: Storage) {
     if (this.profiles.has(ses)) return;
     this.profiles.set(ses, profile);
     const aliases = new Aliases();
-    const fallbacks = new Set<string>();
-    this.fallbacks.set(ses, fallbacks);
     for (const filePath of [require.resolve('@ghostery/adblocker-electron-preload'), join(__dirname, '../preload/page.js')])
       ses.registerPreloadScript({ type: 'frame', filePath });
 
@@ -150,23 +117,19 @@ export class NyxBlockingContext {
     }
 
     ses.webRequest.onBeforeRequest((d, done) => {
-      const level = mode(d);
-      if (level === 'off') return done({});
-      const id = d.webContentsId;
       const main = d.resourceType === 'mainFrame';
-      if (main && d.method === 'GET' && id !== undefined) {
-        let target = cleanUrl(d.url, trackingParams).url;
-        const prior = this.upgrades.get(id);
-        if (prior && prior.to !== target) this.upgrades.delete(id);
-        if (prior?.from === target) fallbacks.add(hostname(target));
-        if (target.startsWith('http:') && shouldUpgradeToHttps(target, httpsFirst, fallbacks)) {
-          const to = target.replace(/^http:/, 'https:');
-          if (this.counts.has(id)) this.upgrades.set(id, { from: target, to });
-          target = to;
+      const policy = transport(d.url, main, d.method);
+      if (policy.cancel || policy.redirectURL) return done(policy);
+      const level = mode(d);
+      if (level === 'off' || !network.test(d.url)) return done({});
+      const id = d.webContentsId;
+      if (main) {
+        if (d.method === 'GET') {
+          const target = cleanUrl(d.url, trackingParams).url;
+          if (target !== d.url) return done({ redirectURL: target });
         }
-        if (target !== d.url) return done({ redirectURL: target });
+        return done({});
       }
-      if (main) return done({});
 
       const source = d.referrer || d.webContents?.getURL() || '';
       const request = fromElectronDetails({ ...d, referrer: source });

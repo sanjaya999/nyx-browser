@@ -45,6 +45,7 @@ jobs:
           npm run build:rules
           mkdir -p apps/desktop/resources/filters
           cp -r packages/adblock-core/dist/bundle/* apps/desktop/resources/filters/
+          npm run test:desktop
           npm run build:desktop
           npm --workspace=@nyx/desktop run pack:linux
       - uses: actions/upload-artifact@v4
@@ -83,6 +84,7 @@ jobs:
           npm run build:rules
           New-Item -ItemType Directory -Force -Path apps/desktop/resources/filters | Out-Null
           Copy-Item -Recurse -Force packages/adblock-core/dist/bundle/* apps/desktop/resources/filters/
+          npm run test:desktop
           npm run build:desktop
           npm --workspace=@nyx/desktop run pack:win
       - uses: actions/upload-artifact@v4
@@ -141,7 +143,7 @@ jobs:
           NYX_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           NYX_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           NYX_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-        run: gradle :app:assembleRelease --no-daemon --parallel --build-cache --stacktrace
+        run: gradle :app:testDebugUnitTest :app:assembleRelease --no-daemon --parallel --build-cache --stacktrace
       - name: Verify signature & name APK
         run: |
           APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n1)apksigner
@@ -162,7 +164,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [linux, windows, android]
-    if: always() && (needs.linux.result == 'success' || needs.windows.result == 'success' || needs.android.result == 'success')
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

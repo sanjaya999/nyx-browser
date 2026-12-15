@@ -1,4 +1,5 @@
 import './flags';
+import { unsafeSwitches } from './security';
 import { app, dialog, protocol, session } from 'electron';
 import { Browser } from './browser-window';
 import { installIPC } from './ipc';
@@ -7,14 +8,21 @@ import { Storage } from './storage';
 
 // Some Linux portable launchers silently append --no-sandbox if user namespaces
 // are unavailable. Never create a browser window or a page in that configuration.
-if (app.commandLine.hasSwitch('no-sandbox')) {
+if (unsafeSwitches.some(flag => app.commandLine.hasSwitch(flag))) {
   dialog.showErrorBox('Nyx requires sandboxing',
-    'This launcher disabled Chromium sandboxing. On Ubuntu or Debian, install the Nyx .deb package.');
+    'The launcher passed an unsafe Chromium option. On Ubuntu or Debian, install the Nyx .deb package.');
   app.exit(1);
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.enableSandbox();
+  app.on('certificate-error', (event, _contents, _url, _error, _certificate, callback) => {
+    event.preventDefault();
+    callback(false);
+  });
+  app.on('web-contents-created', (_, contents) => {
+    contents.on('will-attach-webview', event => event.preventDefault());
+  });
   protocol.registerSchemesAsPrivileged([{ scheme: 'nyx', privileges: { standard: true, secure: true } }]);
   const windows = new Set<Browser>();
   let openNormal: (() => void) | undefined;

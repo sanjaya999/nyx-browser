@@ -1,5 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
+if (process.isMainFrame) ipcRenderer.send('nyx:renderer-security', process.sandboxed, process.contextIsolated);
+
 const bridge: Window['nyxChrome'] = {
   send(action, ...args) {
     ipcRenderer.send('nyx:command', action, ...args);

@@ -5,6 +5,8 @@ pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
 sleep 15
 kill -0 "$pid"
+grep -q 'NYX_PROTECTED_RENDERER=shell' smoke/app.log || { cat smoke/app.log; exit 1; }
+grep -q 'NYX_PROTECTED_RENDERER=tab' smoke/app.log || { cat smoke/app.log; exit 1; }
 import -window root smoke/desktop-window.png
 count=0
 for renderer in $(pgrep -x nyx-browser); do

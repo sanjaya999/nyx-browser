@@ -121,6 +121,10 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
 
     override fun onStop() {
         super.onStop()
+        if (debugging) {
+            WebView.setWebContentsDebuggingEnabled(false)
+            debugging = false
+        }
         // Keep active WebViews alive for background audio playback.
     }
 
@@ -316,6 +320,7 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
         val popup = PopupMenu(this, anchor)
         val menu = popup.menu
         menu.add(0, MENU_SETTINGS, 0, "Settings")
+        menu.add(0, MENU_SECURITY, 0, "Security")
         menu.add(0, MENU_FILL, 0, "Fill saved login")
         if (isWebPage) {
             menu.add(0, MENU_BOOKMARK, 0, if (prefs.isBookmarked(url)) R.string.menu_remove_bookmark else R.string.menu_add_bookmark)
@@ -329,6 +334,10 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 MENU_SETTINGS -> showSettings()
+                MENU_SECURITY -> MaterialAlertDialogBuilder(this)
+                    .setTitle("Security")
+                    .setMessage("HTTPS required outside localhost\nMixed content blocked\nThird-party cookies blocked\nProtected media requires approval\nSafe Browsing enabled where available\n\nWebView ${WebView.getCurrentWebViewPackage()?.versionName ?: "unknown"}\nDebugging ${if (debugging) "on" else "off"}")
+                    .setPositiveButton(R.string.close, null).show()
                 MENU_FILL -> {
                     val origin = PasswordStore.originOf(url)
                     when {
@@ -377,7 +386,7 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
                         } else {
                             MaterialAlertDialogBuilder(this)
                                 .setTitle("Enable developer tools?")
-                                .setMessage("A connected computer with Android debugging access can read and change all open pages. Use only a trusted computer. Open chrome://inspect on that computer. Turn this off when finished.")
+                                .setMessage("A connected computer with Android debugging access can read and change all open pages. Use only a trusted computer. Open chrome://inspect on that computer. Debugging turns off when you leave Nyx.")
                                 .setPositiveButton("Enable") { _, _ ->
                                     WebView.setWebContentsDebuggingEnabled(true)
                                     debugging = true
@@ -786,6 +795,7 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
 
     companion object {
         const val EXTRA_FOCUS_TAB_ID = "extra_focus_tab_id"
+        private const val MENU_SECURITY = 10
         private const val MENU_SETTINGS = 8
         private const val MENU_FILL = 9
         private const val MENU_BOOKMARK = 1

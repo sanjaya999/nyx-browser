@@ -1,3 +1,4 @@
+import { secureDownload } from './security';
 import { shell, type DownloadItem, type Session } from 'electron';
 
 export class Downloads {
@@ -8,7 +9,11 @@ export class Downloads {
 
   constructor(session: Session, changed: () => void) {
     const detach = new Set<() => void>();
-    const start = (_: Electron.Event, item: DownloadItem) => {
+    const start = (event: Electron.Event, item: DownloadItem) => {
+      if (!secureDownload(item.getURLChain(), item.getFilename())) {
+        event.preventDefault();
+        return;
+      }
       const id = ++this.next;
       const info = { id, name: item.getFilename(), received: 0, total: item.getTotalBytes(), status: 'progressing' };
       this.items.set(id, { info, item });

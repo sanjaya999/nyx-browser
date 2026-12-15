@@ -220,6 +220,10 @@
       return;
     }
     if (panel === 'shields' || panel === 'settings') {
+      if (panel === 'settings') {
+        items.append(node('h3', 'Security'),
+          node('p', 'Nyx requires sandboxed renderers, isolates site processes and blocks insecure connections outside loopback. These protections stay on when Shields is off.'));
+      }
       if (panel === 'settings' && !state.private) {
         items.append(checkbox('Save history', state.rememberHistory, v => send('rememberHistory', v)),
           checkbox('Suggest history and bookmarks', state.suggestions, v => send('suggestions', v)),

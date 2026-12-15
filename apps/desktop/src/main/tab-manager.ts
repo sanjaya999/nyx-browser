@@ -5,6 +5,7 @@ import {
 } from './memory-manager';
 import type { Storage } from './storage';
 import type { NyxBlockingContext } from './shields';
+import { webURL, transport } from './security';
 import { parseAddress, HOME } from './url';
 
 interface Tab {
@@ -136,8 +137,8 @@ export class TabManager {
   private attachView(tab: Tab): WebContents {
     const view = new WebContentsView({ webPreferences: {
       session: this.ses, contextIsolation: true, sandbox: true, nodeIntegration: false,
-      nodeIntegrationInSubFrames: true, webSecurity: true, allowRunningInsecureContent: false,
-      webviewTag: false, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required',
+      nodeIntegrationInSubFrames: false, webSecurity: true, allowRunningInsecureContent: false,
+      webviewTag: false, backgroundThrottling: false, autoplayPolicy: 'document-user-activation-required',
     } });
     view.setBackgroundColor('#101114');
     const wc = view.webContents;
@@ -152,12 +153,17 @@ export class TabManager {
     this.win.contentView.addChildView(view);
     wc.setBackgroundThrottling(id !== this.active && !this.isTabPlayingMedia(id));
     this.shortcuts(wc);
-    wc.setWindowOpenHandler(({ url }) => {
-      if (/^https?:\/\//i.test(url)) this.create(url);
+    wc.setWindowOpenHandler(({ url, disposition }) => {
+      if (this.active === id && webURL(url) && ['foreground-tab', 'background-tab'].includes(disposition)) {
+        this.create(url);
+      }
       return { action: 'deny' };
     });
     wc.on('will-navigate', e => {
-      if (e.url !== HOME && !/^https?:\/\//i.test(e.url)) e.preventDefault();
+      if (!webURL(e.url)) e.preventDefault();
+    });
+    wc.on('will-redirect', e => {
+      if (e.isMainFrame && !webURL(e.url)) e.preventDefault();
     });
     wc.on('audio-state-changed', e => {
       this.media.setAudible(id, e.audible);
@@ -186,7 +192,6 @@ export class TabManager {
       // An aborted navigation leaves the old document and its player alive.
       this.media.remove(id);
       this.updateBackgroundThrottling();
-      this.shields.committed(wcId);
       tab.url = url;
       this.changed();
     });
@@ -206,13 +211,9 @@ export class TabManager {
         if (wc.getURL() && !wc.isLoadingMainFrame()) tab.url = wc.getURL();
         return;
       }
-      const retry = this.shields.fallback(this.ses, wcId, failed, message);
-      if (retry) void wc.loadURL(retry).catch(() => {});
-      else {
-        tab.error = code === -20 ? 'Blocked by Shields' : message;
-        tab.url = failed || tab.url;
-        this.changed();
-      }
+      tab.error = code === -20 ? 'Blocked by browser security or Shields' : message;
+      tab.url = failed || tab.url;
+      this.changed();
     });
     wc.on('found-in-page', (_, result) => {
       if (id !== this.active) return;
@@ -253,7 +254,7 @@ export class TabManager {
     if (!tab.sleeping && tab.view) return;
     const wc = this.attachView(tab);
     tab.lastActiveAt = Date.now();
-    const url = this.shields.begin(this.ses, wc.id, tab.url, false);
+    const url = webURL(tab.url) ? tab.url : HOME;
     void wc.loadURL(url).catch(() => {});
   }
 
@@ -382,7 +383,7 @@ export class TabManager {
   navigate(input: string) {
     const wc = this.wc;
     const parsed = parseAddress(input, this.profile.settings.engine);
-    const url = this.shields.begin(this.ses, wc.id, parsed.url, parsed.implicit);
+    const url = transport(parsed.url, true, 'GET').redirectURL ?? parsed.url;
     this.current.url = url;
     void wc.loadURL(url).catch(() => {});
   }

@@ -26,6 +26,10 @@
   function inputs(root) {
     return Array.prototype.slice.call((root || document).querySelectorAll('input'));
   }
+  function sameOriginForm(input) {
+    try { return !input || !input.form || new URL(input.form.action || location.href, location.href).origin === location.origin; }
+    catch (e) { return false; }
+  }
   function passwordFields() {
     return inputs().filter(function (i) { return i.type === 'password' && visible(i) && !i.disabled; });
   }
@@ -63,6 +67,7 @@
     if (!pws.length) return;
     // Change-password forms (current / new / confirm): the last one is the new password.
     var pw = pws[pws.length - 1];
+    if (!sameOriginForm(pw)) return;
     var userField = usernameFieldFor(pws[0]);
     var username = (userField && userField.value ? userField.value : lastUser()).trim();
     var key = username + '\u0000' + pw.value;
@@ -134,6 +139,7 @@
     if (!msg || msg.type !== 'fill') return;
     var pw = passwordFields()[0];
     var user = usernameFieldFor(pw);
+    if (!sameOriginForm(pw) || !sameOriginForm(user)) return;
     filling = true;
     try {
       if (user && msg.username) setValue(user, msg.username);

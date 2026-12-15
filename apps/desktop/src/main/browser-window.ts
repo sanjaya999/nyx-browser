@@ -32,6 +32,8 @@ export class Browser {
     shields.attach(ses, profile);
     ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
     ses.setPermissionCheckHandler(() => false);
+    ses.setDevicePermissionHandler(() => false);
+    ses.setDisplayMediaRequestHandler((_request, respond) => respond(null));
     ses.protocol.handle('nyx', request => {
       if (request.url !== HOME) return new Response('', { status: 404 });
       return new Response(`<!doctype html><meta charset="utf-8"><title>New tab</title>

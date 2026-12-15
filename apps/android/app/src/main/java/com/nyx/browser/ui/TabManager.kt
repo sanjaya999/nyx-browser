@@ -18,7 +18,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.View
-import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -179,7 +178,8 @@ class TabManager(
             null
         }
         if (restored == null) {
-            webView.loadUrl(tab.url)
+            val target = tab.url.takeIf { httpsFirstController.isWebAddress(it) } ?: DEFAULT_HOME_URL
+            webView.loadUrl(httpsFirstController.maybeUpgrade(target))
         }
         return webView
     }
@@ -404,6 +404,10 @@ class TabManager(
                 Toast.makeText(appContext, R.string.download_unsupported, Toast.LENGTH_SHORT).show()
             } else {
                 val name = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                if (name.any { it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' || it.isISOControl() }) {
+                    Toast.makeText(appContext, R.string.download_unsupported, Toast.LENGTH_SHORT).show()
+                    return@setDownloadListener
+                }
                 confirmSiteAction?.invoke("Download file?", "$origin\n$name") { allowed ->
                     if (allowed && isActiveTab(tabId) && tab.webView === webView) {
                         startDownload(url, userAgent, contentDisposition, mimeType)
@@ -611,20 +615,14 @@ class TabManager(
                 webView,
                 "nyxMedia",
                 setOf("*")
-            ) { _, message, _, _, _ ->
+            ) { _, message, source, mainFrame, _ ->
+                if (!mainFrame || PasswordStore.originOf(source.toString()) == null ||
+                    PasswordStore.originOf(source.toString()) != PasswordStore.originOf(webView.url)) {
+                    return@addWebMessageListener
+                }
                 val payload = message.data ?: return@addWebMessageListener
-                handleMediaMessage(tabId, payload)
+                if (payload.length <= 65536) handleMediaMessage(tabId, payload)
             }
-        } else {
-            webView.addJavascriptInterface(
-                object {
-                    @JavascriptInterface
-                    fun onMediaState(payload: String) {
-                        handleMediaMessage(tabId, payload)
-                    }
-                },
-                "__nyxMediaFallback"
-            )
         }
     }
 
