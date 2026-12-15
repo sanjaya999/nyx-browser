@@ -1,7 +1,16 @@
 package com.nyx.browser.ui
 
+import android.app.DownloadManager
+import android.net.Uri
+import android.os.Environment
+import android.webkit.CookieManager
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
+import android.widget.Toast
+import com.nyx.browser.R
 import android.app.ActivityManager
 import android.content.Context
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -62,7 +71,8 @@ class TabManager(
     private val urlCleaner: UrlCleaner,
     private val httpsFirstController: HttpsFirstController,
     private val injectableScripts: InjectableScripts,
-    val maxLiveWebViews: Int = resolveDeviceMaxLiveWebViews(appContext)
+    val maxLiveWebViews: Int = resolveDeviceMaxLiveWebViews(appContext),
+    private val browserPrefs: BrowserPrefs? = null
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private val tabs = mutableListOf<BrowserTab>()
@@ -71,6 +81,9 @@ class TabManager(
 
     var onFullscreenEnter: ((View, WebChromeClient.CustomViewCallback) -> Unit)? = null
     var onFullscreenExit: (() -> Unit)? = null
+
+    /** Set by MainActivity: opens the system file picker for <input type=file>. */
+    var fileChooserHandler: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams) -> Boolean)? = null
 
     private val _state = MutableStateFlow(TabSnapshot(emptyList(), null, null))
     val state: StateFlow<TabSnapshot> = _state.asStateFlow()
@@ -357,11 +370,16 @@ class TabManager(
                 mainHandler.post {
                     findTab(id)?.let {
                         it.isLoading = loading
+                        if (!loading) browserPrefs?.recordVisit(it.url, it.title)
                         emitState()
                     }
                 }
             }
         )
+
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            mainHandler.post { startDownload(url, userAgent, contentDisposition, mimeType) }
+        }
 
         webView.webChromeClient = NyxWebChromeClient(
             tabId = tabId,
@@ -377,9 +395,13 @@ class TabManager(
                 mainHandler.post {
                     findTab(id)?.let {
                         it.title = title
+                        browserPrefs?.recordVisit(it.url, title)
                         emitState()
                     }
                 }
+            },
+            onShowFileChooser = { callback, params ->
+                fileChooserHandler?.invoke(callback, params) ?: false
             },
             onEnterFullscreen = { view, callback ->
                 onFullscreenEnter?.invoke(view, callback)
@@ -390,6 +412,34 @@ class TabManager(
         )
 
         return webView
+    }
+
+    private fun startDownload(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?) {
+        if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+            Toast.makeText(appContext, R.string.download_unsupported, Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+            val request = DownloadManager.Request(Uri.parse(url)).apply {
+                setMimeType(mimeType)
+                CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
+                if (!userAgent.isNullOrBlank()) addRequestHeader("User-Agent", userAgent)
+                setTitle(fileName)
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                } else {
+                    // No storage permission needed for the app-specific folder on Android 8-9.
+                    setDestinationInExternalFilesDir(appContext, Environment.DIRECTORY_DOWNLOADS, fileName)
+                }
+            }
+            val dm = appContext.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            dm.enqueue(request)
+            Toast.makeText(appContext, appContext.getString(R.string.download_started, fileName), Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(appContext, appContext.getString(R.string.download_failed, e.message ?: ""), Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun hibernateTab(tab: BrowserTab): Boolean {
@@ -520,7 +570,11 @@ class TabManager(
     }
 
     companion object {
-        const val DEFAULT_HOME_URL = "https://duckduckgo.com"
+        /** Chosen in the menu; persisted by BrowserPrefs and restored at startup. */
+        @Volatile var searchEngine: SearchEngine = SearchEngine.DUCKDUCKGO
+
+        val DEFAULT_HOME_URL: String
+            get() = searchEngine.homeUrl
         const val MAX_LIVE_WEBVIEWS = MemoryTrimPolicy.MAX_LIVE_WEBVIEWS
 
         fun resolveDeviceMaxLiveWebViews(context: Context): Int {
@@ -554,7 +608,7 @@ class TabManager(
             return if (looksLikeHost) {
                 "https://$trimmed"
             } else {
-                "https://duckduckgo.com/?q=" + URLEncoder.encode(trimmed, "UTF-8")
+                searchEngine.searchUrl(trimmed)
             }
         }
     }

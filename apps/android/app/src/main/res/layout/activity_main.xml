@@ -224,14 +224,14 @@
             </FrameLayout>
 
             <ImageButton
-                android:id="@+id/btnBottomShields"
+                android:id="@+id/btnMenu"
                 android:layout_width="0dp"
                 android:layout_height="52dp"
                 android:layout_weight="1"
                 android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="@string/shields_title"
-                android:src="@drawable/ic_shield"
-                app:tint="@color/nyx_accent" />
+                android:contentDescription="@string/menu_title"
+                android:src="@drawable/ic_more_vert"
+                app:tint="@color/nyx_text_primary" />
         </LinearLayout>
     </LinearLayout>
 

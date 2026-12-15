@@ -1,6 +1,13 @@
 package com.nyx.browser.ui
 
 import android.Manifest
+import android.app.DownloadManager
+import android.net.Uri
+import android.provider.Settings
+import android.webkit.ValueCallback
+import android.widget.PopupMenu
+import android.widget.Toast
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -44,6 +51,15 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { /* Permission result handled gracefully by OS */ }
 
+    private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+        pendingFileCallback?.onReceiveValue(uris)
+        pendingFileCallback = null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app = application as NyxApplication
@@ -54,6 +70,7 @@ class MainActivity : AppCompatActivity() {
         setupControls()
         setupBackNavigation()
         setupFullscreenCallbacks()
+        setupFileChooser()
         requestNotificationPermissionIfNeeded()
 
         app.tabManager.ensureAtLeastOneTab()
@@ -88,6 +105,9 @@ class MainActivity : AppCompatActivity() {
         uiScope.cancel()
         app.tabManager.onFullscreenEnter = null
         app.tabManager.onFullscreenExit = null
+        app.tabManager.fileChooserHandler = null
+        pendingFileCallback?.onReceiveValue(null)
+        pendingFileCallback = null
         detachCurrentWebView()
         super.onDestroy()
     }
@@ -177,9 +197,7 @@ class MainActivity : AppCompatActivity() {
             TabSwitcherBottomSheet().show(supportFragmentManager, TabSwitcherBottomSheet.TAG)
         }
 
-        binding.btnBottomShields.setOnClickListener {
-            openShieldsSheet()
-        }
+        binding.btnMenu.setOnClickListener { showMainMenu(it) }
 
         binding.nowPlayingBar.setOnClickListener {
             val mediaTabId = app.tabManager.state.value.activeMediaState?.tabId ?: return@setOnClickListener
@@ -217,6 +235,149 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+    }
+
+    // ---- Menu: bookmarks, history, search engine, passwords, downloads -----------------
+
+    private fun showMainMenu(anchor: View) {
+        val tab = app.tabManager.getActiveTab()
+        val url = tab?.url.orEmpty()
+        val isWebPage = url.startsWith("http://") || url.startsWith("https://")
+        val prefs = app.browserPrefs
+        val popup = PopupMenu(this, anchor)
+        val menu = popup.menu
+        if (isWebPage) {
+            menu.add(0, MENU_BOOKMARK, 0, if (prefs.isBookmarked(url)) R.string.menu_remove_bookmark else R.string.menu_add_bookmark)
+        }
+        menu.add(0, MENU_BOOKMARKS, 1, R.string.menu_bookmarks)
+        menu.add(0, MENU_HISTORY, 2, R.string.menu_history)
+        menu.add(0, MENU_DOWNLOADS, 3, R.string.menu_downloads)
+        menu.add(0, MENU_SEARCH, 4, getString(R.string.menu_search_engine, prefs.searchEngine.label))
+        menu.add(0, MENU_PASSWORDS, 5, R.string.menu_passwords)
+        menu.add(0, MENU_SHIELDS, 6, R.string.menu_shields)
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                MENU_BOOKMARK -> {
+                    val added = prefs.toggleBookmark(url, tab?.title.orEmpty())
+                    toast(if (added) R.string.bookmark_added else R.string.bookmark_removed)
+                }
+                MENU_BOOKMARKS -> showSavedPages(bookmarks = true)
+                MENU_HISTORY -> showSavedPages(bookmarks = false)
+                MENU_DOWNLOADS -> openDownloads()
+                MENU_SEARCH -> chooseSearchEngine()
+                MENU_PASSWORDS -> showPasswordsInfo()
+                MENU_SHIELDS -> openShieldsSheet()
+            }
+            true
+        }
+        popup.show()
+    }
+
+    private fun showSavedPages(bookmarks: Boolean) {
+        val prefs = app.browserPrefs
+        val pages = if (bookmarks) prefs.bookmarks() else prefs.history()
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle(if (bookmarks) R.string.menu_bookmarks else R.string.menu_history)
+            .setNegativeButton(R.string.close, null)
+        if (pages.isEmpty()) {
+            builder.setMessage(if (bookmarks) R.string.bookmarks_empty else R.string.history_empty).show()
+            return
+        }
+        val labels = pages.map { p ->
+            val host = Uri.parse(p.url).host.orEmpty()
+            "${p.title.take(80)}\n$host"
+        }.toTypedArray()
+        builder.setItems(labels) { _, which -> app.tabManager.loadInputInActiveTab(pages[which].url) }
+        if (!bookmarks) {
+            builder.setNeutralButton(R.string.history_clear) { _, _ ->
+                prefs.clearHistory()
+                toast(R.string.history_cleared)
+            }
+        }
+        val dialog = builder.show()
+        if (bookmarks) {
+            dialog.listView?.setOnItemLongClickListener { _, _, position, _ ->
+                val page = pages[position]
+                MaterialAlertDialogBuilder(this)
+                    .setTitle(page.title)
+                    .setMessage(page.url)
+                    .setPositiveButton(R.string.delete) { _, _ ->
+                        prefs.removeBookmark(page.url)
+                        toast(R.string.bookmark_removed)
+                        dialog.dismiss()
+                        showSavedPages(bookmarks = true)
+                    }
+                    .setNegativeButton(R.string.close, null)
+                    .show()
+                true
+            }
+        }
+    }
+
+    private fun chooseSearchEngine() {
+        val engines = SearchEngine.entries
+        val current = engines.indexOf(app.browserPrefs.searchEngine)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.choose_search_engine)
+            .setSingleChoiceItems(engines.map { it.label }.toTypedArray(), current) { dialog, which ->
+                val engine = engines[which]
+                app.browserPrefs.searchEngine = engine
+                TabManager.searchEngine = engine
+                toast(getString(R.string.search_engine_set, engine.label))
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun showPasswordsInfo() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.passwords_title)
+            .setMessage(R.string.passwords_message)
+            .setPositiveButton(R.string.passwords_open_settings) { _, _ -> openAutofillSettings() }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun openAutofillSettings() {
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= 34) add(Intent("android.settings.CREDENTIAL_PROVIDER"))
+            add(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).setData(Uri.parse("package:$packageName")))
+            add(Intent(Settings.ACTION_SETTINGS))
+        }
+        for (intent in candidates) {
+            try {
+                startActivity(intent)
+                return
+            } catch (_: Exception) {
+                // try the next one
+            }
+        }
+    }
+
+    private fun openDownloads() {
+        try {
+            startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+            toast(R.string.download_unsupported)
+        }
+    }
+
+    private fun toast(resId: Int) = Toast.makeText(this, resId, Toast.LENGTH_SHORT).show()
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+    private fun setupFileChooser() {
+        app.tabManager.fileChooserHandler = { callback, params ->
+            pendingFileCallback?.onReceiveValue(null)
+            pendingFileCallback = callback
+            try {
+                fileChooserLauncher.launch(params.createIntent())
+                true
+            } catch (_: Exception) {
+                pendingFileCallback = null
+                false
+            }
+        }
     }
 
     private fun setupFullscreenCallbacks() {
@@ -362,5 +523,12 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_FOCUS_TAB_ID = "extra_focus_tab_id"
+        private const val MENU_BOOKMARK = 1
+        private const val MENU_BOOKMARKS = 2
+        private const val MENU_HISTORY = 3
+        private const val MENU_DOWNLOADS = 4
+        private const val MENU_SEARCH = 5
+        private const val MENU_PASSWORDS = 6
+        private const val MENU_SHIELDS = 7
     }
 }

@@ -15,6 +15,11 @@ adb exec-out screencap -p > smoke/adblock-test-scrolled.png
 adb shell am start -W -n com.nyx.browser/.ui.MainActivity -a android.intent.action.VIEW -d "https://www.youtube.com/"
 sleep 25
 adb exec-out screencap -p > smoke/youtube.png
+# Open the ⋮ menu (bottom-right of the bottom bar) and capture it.
+read -r W H < <(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -n1 | tr 'x' ' ')
+adb shell input tap $((W * 88 / 100)) $((H * 945 / 1000)); sleep 2
+adb exec-out screencap -p > smoke/menu.png
+adb shell input keyevent KEYCODE_BACK; sleep 1
 adb logcat -d > smoke/logcat.txt || true
 adb shell dumpsys meminfo com.nyx.browser > smoke/meminfo.txt || true
 grep -E "TOTAL PSS|TOTAL RSS|Native Heap|Dalvik Heap" smoke/meminfo.txt | head -8 || true
