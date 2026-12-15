@@ -8,6 +8,8 @@ echo "Installing $APK"
 adb install -r "$APK" || { echo "::error::adb install failed"; exit 1; }
 adb logcat -c
 adb shell am start -W -n com.nyx.browser/.ui.MainActivity -a android.intent.action.VIEW -d "https://adblock.turtlecute.org/"
+sleep 0.4
+adb exec-out screencap -p > smoke/loading.png
 sleep 50
 adb exec-out screencap -p > smoke/adblock-test.png
 adb shell input swipe 540 1700 540 600 400; sleep 3
@@ -45,6 +47,15 @@ if python3 .github/scripts/ui_tap.py text=Fill; then echo "PASSWORD_FILL_OFFER=o
 sleep 3
 adb exec-out screencap -p > smoke/password-filled.png
 if python3 .github/scripts/ui_tap.py text=nyxtester; then echo "PASSWORD_FILLED=ok"; else echo "::warning::Username was not filled"; fi
+
+# No server is listening on this emulator loopback port.
+open_url "https://127.0.0.1:54321/"
+sleep 4
+adb exec-out screencap -p > smoke/page-error.png
+python3 .github/scripts/ui_tap.py id=errorRetry || exit 1
+sleep 3
+python3 .github/scripts/ui_tap.py id=errorBack || exit 1
+sleep 2
 
 # ---- Launcher icon (app drawer) ------------------------------------------------
 adb shell input keyevent KEYCODE_HOME; sleep 2

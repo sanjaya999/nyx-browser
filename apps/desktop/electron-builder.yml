@@ -4,6 +4,7 @@ electronVersion: 45.7.0
 asar: true
 electronFuses:
   runAsNode: false
+  grantFileProtocolExtraPrivileges: false
   enableCookieEncryption: true
   enableNodeOptionsEnvironmentVariable: false
   enableNodeCliInspectArguments: false

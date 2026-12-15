@@ -15,6 +15,7 @@ interface MemoryReport {
   tabMB: Partial<Record<number, number>>;
 }
 interface BrowserState {
+  failure?: { title: string; advice: string; icon: string; code: string };
   suggestions: boolean; rememberHistory: boolean; autofill: boolean;
   loginSite: string; accounts: string[]; vault: boolean;
   tabs: TabInfo[]; active: number; private: boolean; panel: Panel | null;

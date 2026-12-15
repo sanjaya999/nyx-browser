@@ -112,10 +112,13 @@
             android:id="@+id/progressBar"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent"
-            android:layout_height="2dp"
+            android:layout_height="4dp"
             android:max="100"
-            android:progressTint="@color/nyx_accent"
-            android:visibility="gone" />
+            android:progressDrawable="@drawable/page_progress"
+            android:progressTint="@null"
+            android:progressBackgroundTint="@null"
+            android:contentDescription="@string/loading_page"
+            android:visibility="invisible" />
 
         <!-- WebView Host Container -->
         <FrameLayout
@@ -124,6 +127,88 @@
             android:layout_height="0dp"
             android:layout_weight="1"
             android:background="@color/nyx_bg" />
+
+        <!-- Native, scrollable error view. The failed document never supplies markup. -->
+        <ScrollView
+            android:id="@+id/errorPage"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:fillViewport="true"
+            android:background="@color/nyx_bg"
+            android:visibility="gone">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:gravity="center"
+                android:paddingHorizontal="28dp"
+                android:paddingVertical="32dp">
+                <ImageView
+                    android:id="@+id/errorIcon"
+                    android:layout_width="76dp"
+                    android:layout_height="76dp"
+                    android:background="@drawable/error_halo"
+                    android:padding="19dp"
+                    android:contentDescription="@null"
+                    app:tint="#D4DBFF"
+                    android:src="@drawable/ic_disconnect" />
+                <TextView
+                    android:id="@+id/errorTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="22dp"
+                    android:gravity="center"
+                    android:accessibilityLiveRegion="polite"
+                    android:textSize="24sp"
+                    android:textStyle="bold"
+                    android:textColor="@color/nyx_text_primary" />
+                <TextView
+                    android:id="@+id/errorHost"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:textDirection="ltr"
+                    android:maxLines="2"
+                    android:ellipsize="middle"
+                    android:textColor="#AFBAFF"
+                    android:textSize="16sp" />
+                <TextView
+                    android:id="@+id/errorDetail"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:maxWidth="380dp"
+                    android:gravity="center"
+                    android:layout_marginTop="12dp"
+                    android:lineSpacingExtra="4dp"
+                    android:textColor="#BAC0CF"
+                    android:textSize="15sp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/errorRetry"
+                    android:layout_width="wrap_content"
+                    android:layout_height="56dp"
+                    android:minWidth="158dp"
+                    android:layout_marginTop="22dp"
+                    android:text="@string/try_again"
+                    android:textColor="@color/nyx_bg"
+                    app:backgroundTint="#A8B4FF"
+                    app:cornerRadius="26dp" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/errorBack"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:textColor="#B0BBFF" />
+                <TextView
+                    android:id="@+id/errorCode"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:fontFamily="monospace"
+                    android:textSize="11sp"
+                    android:textColor="@color/nyx_text_secondary" />
+            </LinearLayout>
+        </ScrollView>
 
         <!-- Compact Now Playing Mini-Bar (when background audio plays in another tab) -->
         <LinearLayout

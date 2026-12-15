@@ -58,10 +58,18 @@
     <input id="filter" type="search" placeholder="Search" aria-label="Search panel">
     <div id="items"></div>
   </aside>
-  <main hidden>
-    <h2>This page could not load</h2>
-    <p id="reason"></p>
-    <button id="retry">Try again</button>
+  <main hidden aria-live="polite">
+    <div class="error-card">
+      <div id="error-icon"></div>
+      <h2 id="error-title"></h2>
+      <strong id="error-host" dir="ltr"></strong>
+      <p id="reason"></p>
+      <div class="error-actions">
+        <button id="retry">Try again</button>
+        <button id="leave-error">Go back</button>
+      </div>
+      <small id="error-code"></small>
+    </div>
   </main>
 </body>
 </html>

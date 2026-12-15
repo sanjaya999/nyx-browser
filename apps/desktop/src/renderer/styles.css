@@ -169,7 +169,19 @@ input[type=checkbox] { accent-color: var(--accent); width: 17px; height: 17px }
 .action-btn:hover { background: #8b96ff3a }
 p { color: var(--dim); line-height: 1.6 }
 
-main { overflow: hidden; padding: 15vh 12%; overflow-wrap: anywhere }
+main { display: grid; place-items: center; overflow: auto; height: calc(100vh - var(--chrome-h)); padding: 24px; background: radial-gradient(ellipse at 50% 15%, #1a1e36, #101114 65%) }
+body:has(#player:not([hidden])) main { height: calc(100vh - var(--chrome-h) - 44px) }
+body:has(#finder:not([hidden])) main { height: calc(100vh - var(--chrome-h) - 40px) }
+.error-card { width: min(420px, 100%); text-align: center; overflow-wrap: anywhere }
+#error-icon { margin: auto; width: 76px; height: 76px; display: grid; place-items: center; background: radial-gradient(#434f99, #202543); border: 1px solid #444d83; border-radius: 50%; color: #d4dbff }
+#error-icon svg { width: 36px; height: 36px }
+#error-title { font-size: 27px; letter-spacing: -.6px; margin: 20px 0 8px }
+#error-host { color: #afbbff; font-size: 16px; user-select: text }
+#reason { color: #bac0cf; font-size: 15px }
+.error-actions { display: flex; justify-content: center; gap: 10px; margin: 22px 0 }
+.error-actions button { height: 40px; padding: 0 20px; border-radius: 22px; background: var(--hover) }
+.error-actions button:hover { filter: brightness(1.15) }
+#error-code { font: 12px monospace; user-select: text }
 #retry { background: var(--accent); color: var(--bg); padding: 0 18px; font-weight: 600 }
 
 #menu { font-size: 23px; font-weight: 600 }

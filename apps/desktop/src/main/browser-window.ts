@@ -1,6 +1,7 @@
 import { app, BrowserWindow, session, type WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { pageFailure } from './page-failure';
 import { Downloads } from './downloads';
 import { attributeMemory, pressurePolicy, systemFreeMB } from './memory-manager';
 import { loginOrigin, vaultAvailable } from './logins';
@@ -123,6 +124,7 @@ export class Browser {
     const loginSite = this.incognito || t.current.error ? '' : loginOrigin(t.current.url);
     const state: BrowserState = {
       suggestions: p.settings.suggestions, rememberHistory: p.settings.rememberHistory, autofill: p.settings.autofill,
+      failure: t.current.error ? pageFailure(t.current.error) : undefined,
       loginSite, vault: !this.incognito && t.panel === 'passwords' && vaultAvailable(),
       accounts: loginSite ? p.logins.filter(l => l.origin === loginSite).map(l => l.username) : [],
       active: t.active, tabs: t.list(), private: this.incognito, panel: t.panel,

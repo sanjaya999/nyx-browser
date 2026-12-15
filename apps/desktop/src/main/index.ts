@@ -6,6 +6,12 @@ import { installIPC } from './ipc';
 import { NyxBlockingContext } from './shields';
 import { Storage } from './storage';
 
+// Electron adds this internally even without a command-line argument.
+// Remove the default and still reject explicit overrides from the launcher.
+if (!process.argv.some(arg => /^--allow-file-access-from-files(?:=|$)/.test(arg))) {
+  app.commandLine.removeSwitch('allow-file-access-from-files');
+}
+
 // Some Linux portable launchers silently append --no-sandbox if user namespaces
 // are unavailable. Never create a browser window or a page in that configuration.
 if (unsafeSwitches.some(flag => app.commandLine.hasSwitch(flag))) {

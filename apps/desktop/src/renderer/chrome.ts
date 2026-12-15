@@ -6,6 +6,7 @@
   const field = (id: string) => $<HTMLInputElement>('#' + id);
   const url = field('url'), query = field('query'), filter = field('filter');
   const paths: Record<string, string> = {
+    offline: 'M3 3l18 18M5 7l-3 2m7-4q7-1 13 4M5 12l4-2m5 0 5 2M8 15q4-3 8 0M12 18v.3',
     key: 'M14 10a5 5 0 1 0-4 4l2 2h3v3h3v2h4v-4zM7 7h.1',
     plus: 'M5 12h14M12 5v14', close: 'M6 6l12 12M18 6 6 18',
     back: 'M20 12H4m7-7-7 7 7 7', forward: 'M4 12h16m-7-7 7 7-7 7',
@@ -70,6 +71,7 @@
     btn(id).onclick = () => send(id);
   for (const id of ['previous','toggle','next'] as const) btn(id).onclick = () => send('media', id);
   btn('memory').onclick = () => send('panel', 'shields');
+  btn('leave-error').onclick = () => active.back ? send('back') : send('navigate', 'nyx://newtab/');
   btn('retry').onclick = () => send('reload');
   btn('jump').onclick = () => send('switch', state.player!.id);
   btn('mute').onclick = () => send('mute', state.player!.id);
@@ -318,8 +320,17 @@
     if (switched) $('.tab.active').scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (switched || document.activeElement !== url) url.value = displayURL();
     url.placeholder = 'Search ' + state.engine + ' or enter address';
-    $('main').hidden = !active.error;
-    $('#reason').textContent = active.error;
+    $('main').hidden = !state.failure;
+    if (state.failure) {
+      const failure = state.failure;
+      $('#error-icon').replaceChildren(icon(failure.icon));
+      $('#error-title').textContent = failure.title;
+      try { $('#error-host').textContent = new URL(active.url).hostname; }
+      catch { $('#error-host').textContent = ''; }
+      $('#reason').textContent = failure.advice;
+      $('#error-code').textContent = failure.code;
+      btn('leave-error').textContent = active.back ? 'Go back' : 'New tab';
+    }
     $('#security').replaceChildren(icon(active.url.startsWith('https:') && !active.loading && !active.error ? 'lock' : 'search'));
     btn('private').classList.toggle('selected', state.private);
     btn('back').disabled = !active.back;

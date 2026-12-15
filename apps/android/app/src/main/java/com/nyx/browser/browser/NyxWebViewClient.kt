@@ -3,7 +3,11 @@ package com.nyx.browser.browser
 import android.graphics.Bitmap
 import android.net.http.SslError
 import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.SafeBrowsingResponse
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -23,8 +27,11 @@ class NyxWebViewClient(
     private val getCurrentPageUrl: () -> String,
     private val onPageUrlChanged: (tabId: String, url: String) -> Unit,
     private val onBlockedCountChanged: (tabId: String, count: Int) -> Unit,
+    private val onFailure: (String, PageFailure, String) -> Unit,
     private val onLoadingStateChanged: (tabId: String, loading: Boolean) -> Unit
 ) : WebViewClient() {
+
+    private var startedUrl: String? = null
 
     override fun shouldInterceptRequest(
         view: WebView?,
@@ -74,6 +81,7 @@ class NyxWebViewClient(
 
     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
         super.onPageStarted(view, url, favicon)
+        startedUrl = url
         if (!url.isNullOrBlank()) {
             adBlockEngine.resetBlockedCount(tabId)
             onBlockedCountChanged(tabId, 0)
@@ -88,6 +96,7 @@ class NyxWebViewClient(
 
     override fun onPageFinished(view: WebView?, url: String?) {
         super.onPageFinished(view, url)
+        if (startedUrl != null && startedUrl != url && view?.url != url) return
         onLoadingStateChanged(tabId, false)
         if (view != null) {
             applyCosmetics(view, url)
@@ -110,7 +119,30 @@ class NyxWebViewClient(
         error: SslError?
     ) {
         handler?.cancel()
-        onLoadingStateChanged(tabId, false)
+        val url = error?.url ?: return
+        if (url == startedUrl || url == view?.url) onFailure(url, PageFailure.CERTIFICATE, "TLS")
+    }
+
+    override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+        if (!request.isForMainFrame) return
+        val network = view.context.getSystemService(ConnectivityManager::class.java)
+        val offline = network?.getNetworkCapabilities(network.activeNetwork)
+            ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) != true
+        val failure = if (error.description.toString().contains("CLEARTEXT_NOT_PERMITTED"))
+            PageFailure.BLOCKED else PageFailure.network(error.errorCode, offline)
+        onFailure(request.url.toString(), failure, failure.name)
+    }
+
+    override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+        if (!request.isForMainFrame) return
+        val failure = PageFailure.http(response.statusCode) ?: return
+        onFailure(request.url.toString(), failure, "HTTP ${response.statusCode}")
+    }
+
+    @androidx.annotation.RequiresApi(27)
+    override fun onSafeBrowsingHit(view: WebView, request: WebResourceRequest, threatType: Int, callback: SafeBrowsingResponse) {
+        callback.backToSafety(false)
+        if (request.isForMainFrame) onFailure(request.url.toString(), PageFailure.UNSAFE, "SAFE BROWSING")
     }
 
     private fun applyCosmetics(view: WebView, url: String?) {

@@ -188,7 +188,8 @@ export class TabManager {
       tab.url = e.url;
       tab.icon = tab.error = '';
     });
-    wc.on('did-navigate', (_, url) => {
+    wc.on('did-navigate', (_, url, status) => {
+      if ([404, 408, 410, 500, 502, 503, 504].includes(status)) tab.error = 'HTTP ' + status;
       // An aborted navigation leaves the old document and its player alive.
       this.media.remove(id);
       this.updateBackgroundThrottling();
@@ -211,7 +212,7 @@ export class TabManager {
         if (wc.getURL() && !wc.isLoadingMainFrame()) tab.url = wc.getURL();
         return;
       }
-      tab.error = code === -20 ? 'Blocked by browser security or Shields' : message;
+      tab.error = message.replace(/^net::/, '') || 'NETWORK_ERROR';
       tab.url = failed || tab.url;
       this.changed();
     });

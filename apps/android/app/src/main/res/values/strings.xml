@@ -75,4 +75,7 @@
     <string name="download_started">Downloading %1$s</string>
     <string name="download_failed">Download failed: %1$s</string>
     <string name="download_unsupported">This kind of download is not supported yet</string>
+    <string name="loading_page">Loading page</string>
+    <string name="try_again">Try again</string>
+    <string name="stop_loading">Stop loading</string>
 </resources>

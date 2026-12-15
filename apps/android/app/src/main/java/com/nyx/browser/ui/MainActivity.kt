@@ -38,6 +38,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import com.nyx.browser.NyxApplication
+import com.nyx.browser.browser.PageFailure
 import com.nyx.browser.R
 import com.nyx.browser.databinding.ActivityMainBinding
 import kotlinx.coroutines.CoroutineScope
@@ -63,13 +64,17 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
         ActivityResultContracts.RequestPermission()
     ) { /* Permission result handled gracefully by OS */ }
 
+    private var pendingFilePage: Pair<String, String>? = null
     private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
         // Only return content explicitly selected through the system document picker.
-        pendingFileCallback?.onReceiveValue(uris?.filter { it.scheme == "content" }?.toTypedArray())
+        val current = app.tabManager.getActiveTab()
+        val samePage = current != null && pendingFilePage == (current.id to current.url) && current.webView?.url == current.url
+        pendingFileCallback?.onReceiveValue(if (samePage) uris?.filter { it.scheme == "content" }?.toTypedArray() else null)
+        pendingFilePage = null
         pendingFileCallback = null
     }
 
@@ -233,11 +238,23 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
             }
         }
 
+        binding.errorRetry.setOnClickListener {
+            val tab = app.tabManager.getActiveTab() ?: return@setOnClickListener
+            app.tabManager.loadUrlInTab(tab, tab.url)
+        }
+        binding.errorBack.setOnClickListener {
+            val tab = app.tabManager.getActiveTab() ?: return@setOnClickListener
+            val view = tab.webView
+            if (view?.canGoBack() == true) view.goBack()
+            else app.tabManager.loadUrlInTab(tab, app.browserPrefs.searchEngine.homeUrl)
+        }
         binding.btnReload.setOnClickListener {
             val tab = app.tabManager.getActiveTab() ?: return@setOnClickListener
             val wv = tab.webView ?: app.tabManager.wakeTab(tab)
             if (tab.isLoading) {
-                wv.stopLoading()
+                app.tabManager.stopLoading(tab)
+            } else if (tab.failure != null) {
+                binding.errorRetry.performClick()
             } else {
                 wv.reload()
             }
@@ -470,7 +487,7 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
         pendingReveal = null
     }
 
-    private fun hostOf(origin: String): String = Uri.parse(origin).host ?: origin
+    private fun hostOf(origin: String): String = origin.removePrefix("https://")
 
     override fun offerSave(tabId: String, origin: String, username: String, password: String, isUpdate: Boolean) {
         if (!app.tabManager.isActiveTab(tabId) || isFinishing) return
@@ -629,6 +646,7 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
     private fun setupFileChooser() {
         app.tabManager.fileChooserHandler = { callback, params ->
             pendingFileCallback?.onReceiveValue(null)
+            pendingFilePage = app.tabManager.getActiveTab()?.let { it.id to it.url }
             pendingFileCallback = callback
             try {
                 fileChooserLauncher.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -701,8 +719,62 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
         }
     }
 
+    private var progressTab: String? = null
+    private var progressRevision = -1L
+    private var displayedProgress = 0
+
+    private fun renderLoading(tab: BrowserTab) {
+        val bar = binding.progressBar
+        val changed = tab.id != progressTab || tab.loadRevision != progressRevision
+        if (changed || tab.failure != null) {
+            bar.animate().cancel()
+            bar.alpha = 1f
+            bar.visibility = View.INVISIBLE
+            bar.setProgress(0, false)
+            displayedProgress = 0
+            progressTab = tab.id
+            progressRevision = tab.loadRevision
+        }
+        if (tab.isLoading && tab.failure == null) {
+            val target = tab.progress.coerceIn(6, 96)
+            if (target > displayedProgress) {
+                bar.visibility = View.VISIBLE
+                bar.setProgress(target, displayedProgress != 0)
+                displayedProgress = target
+            }
+        } else if (displayedProgress in 1..99) {
+            displayedProgress = 100
+            bar.setProgress(100, true)
+            bar.animate().alpha(0f).setStartDelay(120).setDuration(190).withEndAction {
+                bar.visibility = View.INVISIBLE
+            }.start()
+        }
+        binding.btnReload.setImageResource(if (tab.isLoading) R.drawable.ic_close else R.drawable.ic_refresh)
+        binding.btnReload.contentDescription = getString(if (tab.isLoading) R.string.stop_loading else R.string.reload)
+    }
+
+    private fun renderFailure(tab: BrowserTab) {
+        val failure = tab.failure
+        binding.errorPage.visibility = if (failure == null) View.GONE else View.VISIBLE
+        binding.webViewContainer.visibility = if (failure == null) View.VISIBLE else View.GONE
+        if (failure == null) return
+        fillSnackbar?.dismiss()
+        val unsafe = failure == PageFailure.UNSAFE
+        binding.errorIcon.setImageResource(when (failure) {
+            PageFailure.CERTIFICATE, PageFailure.UNSAFE, PageFailure.BLOCKED -> R.drawable.ic_shield
+            PageFailure.TIMEOUT, PageFailure.REDIRECT -> R.drawable.ic_refresh
+            else -> R.drawable.ic_disconnect
+        })
+        binding.errorTitle.text = failure.title
+        binding.errorHost.text = Uri.parse(tab.url).host.orEmpty()
+        binding.errorDetail.text = failure.advice
+        binding.errorCode.text = tab.failureCode
+        binding.errorRetry.visibility = if (unsafe) View.GONE else View.VISIBLE
+        binding.errorBack.text = if (tab.webView?.canGoBack() == true) "Go back" else "Go home"
+    }
+
     private fun renderSnapshot(snapshot: TabSnapshot) {
-        val activeTab = snapshot.tabs.firstOrNull { it.id == snapshot.activeTabId }
+        val activeTab = snapshot.tabs.firstOrNull { it.id == snapshot.activeTabId } ?: snapshot.tabs.firstOrNull()
         fillSnackbar?.let { bar ->
             if (bar.isShownOrQueued && (activeTab == null || activeTab.id != fillOfferTabId ||
                     PasswordStore.originOf(activeTab.url) != fillOfferOrigin)
@@ -711,7 +783,6 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
                 fillSnackbar = null
             }
         }
-            ?: snapshot.tabs.firstOrNull()
 
         if (activeTab != null) {
             attachTabWebView(activeTab)
@@ -722,7 +793,9 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
                 }
             }
 
-            val isHttps = activeTab.url.startsWith("https://", ignoreCase = true)
+            val view = activeTab.webView
+            val isHttps = activeTab.failure == null && !activeTab.isLoading && view?.certificate != null &&
+                activeTab.url.startsWith("https://", ignoreCase = true) && view.url == activeTab.url
             binding.ivHttpsIcon.setImageResource(
                 if (isHttps) R.drawable.ic_lock else R.drawable.ic_lock_open
             )
@@ -730,9 +803,8 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
             binding.tvShieldsBadge.text = activeTab.blockedCount.toString()
             binding.btnTabs.text = snapshot.tabs.size.toString()
 
-            binding.progressBar.visibility =
-                if (activeTab.isLoading && activeTab.progress < 100) View.VISIBLE else View.GONE
-            binding.progressBar.progress = activeTab.progress
+            renderLoading(activeTab)
+            renderFailure(activeTab)
 
             binding.btnBack.alpha = if (activeTab.webView?.canGoBack() == true) 1.0f else 0.4f
             binding.btnForward.alpha = if (activeTab.webView?.canGoForward() == true) 1.0f else 0.4f

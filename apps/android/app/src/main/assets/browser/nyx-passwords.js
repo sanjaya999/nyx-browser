@@ -8,12 +8,11 @@
  */
 (function nyxPasswords() {
   'use strict';
-  if (window.top !== window || window.__nyxPasswords) return;
+  if (location.protocol !== 'https:' || window.top !== window || window.__nyxPasswords) return;
   window.__nyxPasswords = true;
   var bridge = window.nyxPasswords;
   if (!bridge || typeof bridge.postMessage !== 'function') return;
 
-  var USER_KEY = '__nyxLastUser';
   var USER_TYPES = ['text', 'email', 'tel', 'number', ''];
   var SUBMIT_TEXT = /(log|sign)\s*-?\s*(in|on)|continue|next|submit|enter|anmelden|connexion|entrar|iniciar|войти|登录|ログイン/i;
 
@@ -48,45 +47,42 @@
     var direct = scope.querySelector('input[autocomplete~="username"], input[autocomplete~="email"], input[type="email"]');
     return direct && visible(direct) ? direct : null;
   }
-  function rememberUser(value) {
-    try { if (value) sessionStorage.setItem(USER_KEY, value); } catch (e) { /* ignore */ }
-  }
-  function lastUser() {
-    try { return sessionStorage.getItem(USER_KEY) || ''; } catch (e) { return ''; }
-  }
-
-  // Remember what was typed into a username field (covers two-step logins).
+  // Preserve a two-step sign-in only in the native tab, never in site storage.
   document.addEventListener('change', function (e) {
     var t = e.target;
-    if (t && t.tagName === 'INPUT' && t.type !== 'password' && isUserField(t) && t.value) rememberUser(t.value.trim());
+    if (e.isTrusted && t && t.tagName === 'INPUT' && isUserField(t) && sameOriginForm(t) &&
+        (t.autocomplete === 'username' || t.type === 'email' || /^(user(name)?|login|email)$/i.test(t.name))) {
+      send({ type: 'login-user', username: t.value.trim().slice(0, 256) });
+    }
   }, true);
 
   var lastSent = '';
-  function report() {
-    var pws = passwordFields().filter(function (p) { return p.value; });
+  function report(form) {
+    var pws = passwordFields().filter(function (p) { return p.value && p.form === form; });
     if (!pws.length) return;
     // Change-password forms (current / new / confirm): the last one is the new password.
     var pw = pws[pws.length - 1];
     if (!sameOriginForm(pw)) return;
     var userField = usernameFieldFor(pws[0]);
-    var username = (userField && userField.value ? userField.value : lastUser()).trim();
+    var username = (userField && userField.value ? userField.value : '').trim();
     var key = username + '\u0000' + pw.value;
     if (key === lastSent) return;
     lastSent = key;
     send({ type: 'submit', username: username, password: pw.value });
   }
 
-  document.addEventListener('submit', report, true);
+  document.addEventListener('submit', function (e) {
+    if (e.isTrusted) report(e.target);
+  }, true);
   document.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' && e.target && e.target.type === 'password') setTimeout(report, 0);
+    if (e.isTrusted && e.key === 'Enter' && e.target && e.target.type === 'password') report(e.target.form);
   }, true);
   document.addEventListener('click', function (e) {
     var el = e.target && e.target.closest ? e.target.closest('button, input[type="submit"], input[type="button"], [role="button"], a') : null;
-    if (!el) return;
+    if (!e.isTrusted || !el) return;
     var label = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim();
-    if (el.type === 'submit' || SUBMIT_TEXT.test(label)) setTimeout(report, 0);
+    if (el.type === 'submit' || SUBMIT_TEXT.test(label)) report(el.form || el.closest('form'));
   }, true);
-  window.addEventListener('pagehide', report, true);
 
   // Tell the app when a login form shows up so it can offer saved logins.
   var offered = false;
@@ -138,12 +134,12 @@
     try { msg = JSON.parse(event.data); } catch (e) { return; }
     if (!msg || msg.type !== 'fill') return;
     var pw = passwordFields()[0];
-    var user = usernameFieldFor(pw);
+    var user = pw ? usernameFieldFor(pw) : document.querySelector('input[autocomplete~="username"], input[type="email"]');
     if (!sameOriginForm(pw) || !sameOriginForm(user)) return;
     filling = true;
     try {
-      if (user && msg.username) setValue(user, msg.username);
-      if (pw && msg.password && pw.autocomplete !== 'new-password') setValue(pw, msg.password);
+      if (user && isUserField(user) && msg.username) setValue(user, msg.username);
+      if (pw && pw.isConnected && pw.type === 'password' && visible(pw) && sameOriginForm(pw) && msg.password && pw.autocomplete !== 'new-password') setValue(pw, msg.password);
     } finally { filling = false; }
     lastSent = (msg.username || '') + '\u0000' + (msg.password || '');
   };

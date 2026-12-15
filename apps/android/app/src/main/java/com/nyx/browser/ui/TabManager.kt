@@ -29,6 +29,7 @@ import com.nyx.browser.browser.InjectableScripts
 import com.nyx.browser.browser.NyxWebChromeClient
 import com.nyx.browser.browser.NyxWebView
 import com.nyx.browser.browser.NyxWebViewClient
+import com.nyx.browser.browser.PageFailure
 import com.nyx.browser.media.MediaPlaybackService
 import com.nyx.browser.media.MediaState
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +43,9 @@ data class BrowserTab(
     @Volatile var webView: NyxWebView?,
     @Volatile var url: String = TabManager.DEFAULT_HOME_URL,
     @Volatile var title: String = "New Tab",
+    var failure: PageFailure? = null,
+    var failureCode: String = "",
+    var loadRevision: Long = 0,
     @Volatile var progress: Int = 100,
     @Volatile var isLoading: Boolean = false,
     @Volatile var blockedCount: Int = 0,
@@ -319,7 +323,21 @@ class TabManager(
             tab.webView = it
             tab.isHibernated = false
         }
+        beginLoading(tab)
         webView.loadUrl(upgraded)
+        emitState()
+    }
+
+    private fun beginLoading(tab: BrowserTab) {
+        if (!tab.isLoading) tab.loadRevision++
+        tab.failure = null
+        tab.progress = 6
+        tab.isLoading = true
+    }
+
+    fun stopLoading(tab: BrowserTab) {
+        tab.webView?.stopLoading()
+        tab.isLoading = false
         emitState()
     }
 
@@ -387,11 +405,28 @@ class TabManager(
                     }
                 }
             },
+            onFailure = { url, failure, code ->
+                mainHandler.post {
+                    val current = findTab(tabId) ?: return@post
+                    if (current.webView !== webView || (url != current.url && url != webView.url)) return@post
+                    if (current.failure == PageFailure.UNSAFE || current.failure == PageFailure.CERTIFICATE) return@post
+                    current.url = url
+                    current.failure = failure
+                    current.failureCode = code
+                    current.title = failure.title
+                    current.isLoading = false
+                    emitState()
+                }
+            },
             onLoadingStateChanged = { id, loading ->
                 mainHandler.post {
                     findTab(id)?.let {
-                        it.isLoading = loading
-                        if (!loading) browserPrefs?.recordVisit(it.url, it.title)
+                        if (it.webView !== webView) return@post
+                        if (loading) beginLoading(it)
+                        else {
+                            it.isLoading = false
+                            if (it.failure == null) browserPrefs?.recordVisit(it.url, it.title)
+                        }
                         emitState()
                     }
                 }
@@ -421,6 +456,7 @@ class TabManager(
             onProgressChangedCallback = { id, progress ->
                 mainHandler.post {
                     findTab(id)?.let {
+                        if (it.webView !== webView || it.failure != null) return@post
                         it.progress = progress
                         emitState()
                     }
@@ -429,6 +465,7 @@ class TabManager(
             onTitleChangedCallback = { id, title ->
                 mainHandler.post {
                     findTab(id)?.let {
+                        if (it.webView !== webView || it.failure != null) return@post
                         it.title = title
                         browserPrefs?.recordVisit(it.url, title)
                         emitState()
@@ -562,19 +599,33 @@ class TabManager(
             !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
         ) return
 
+        var previousUser = ""
+        var previousOrigin = ""
+        var previousAt = 0L
         WebViewCompat.addWebMessageListener(webView, "nyxPasswords", setOf("*")) { _, message, sourceOrigin, isMainFrame, reply ->
             if (!isMainFrame || browserPrefs?.autofillEnabled == false || !isActiveTab(tab.id) ||
                 tab.webView !== webView) return@addWebMessageListener
             val origin = PasswordStore.originOf(sourceOrigin.toString()) ?: return@addWebMessageListener
             if (origin != PasswordStore.originOf(tab.url)) return@addWebMessageListener
             val msg = try {
-                JSONObject(message.data ?: return@addWebMessageListener)
+                val payload = message.data ?: return@addWebMessageListener
+                if (payload.length > 8192) return@addWebMessageListener
+                JSONObject(payload)
             } catch (_: Exception) {
                 return@addWebMessageListener
             }
             when (msg.optString("type")) {
+                "login-user" -> {
+                    previousUser = msg.optString("username").take(256)
+                    previousOrigin = origin
+                    previousAt = android.os.SystemClock.elapsedRealtime()
+                }
                 "submit" -> {
-                    val username = msg.optString("username").take(256)
+                    val username = msg.optString("username").take(256).ifBlank {
+                        if (previousOrigin == origin && android.os.SystemClock.elapsedRealtime() - previousAt < 120000L)
+                            previousUser else ""
+                    }
+                    previousUser = ""
                     val password = msg.optString("password")
                     if (password.isEmpty() || password.length > 512) return@addWebMessageListener
                     when (store.decide(origin, username, password)) {
