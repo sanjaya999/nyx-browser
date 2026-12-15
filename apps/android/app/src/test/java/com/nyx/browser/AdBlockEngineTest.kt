@@ -12,6 +12,8 @@ import com.nyx.browser.adblock.ShieldsStore
 import com.nyx.browser.adblock.UrlRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import com.nyx.browser.adblock.AbpPattern
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -197,10 +199,40 @@ class AdBlockEngineTest {
     }
 
     @Test
+    fun cachesGlobalCosmeticCssAndInternsResourceTypes() {
+        val engine = createEngine()
+        val ruleset = engine.currentRuleset()
+
+        val cssA = engine.getCosmeticCssForHost("example.com")
+        val cssB = engine.getCosmeticCssForHost("another-site.org")
+        assertEquals(".adsbygoogle, .ad-banner { display: none !important; }", ruleset.cosmeticGlobalCss)
+        assertSame(ruleset.cosmeticGlobalCss, cssA)
+        assertSame(cssA, cssB)
+
+        val beaconRules = ruleset.blockIndex["beacon"]
+        assertTrue(beaconRules != null && beaconRules.size == 1)
+        assertEquals(listOf("script"), beaconRules!![0].rule.resourceTypes)
+
+        // Domain with hide-only rules appends compact domain CSS without rebuilding global selectors
+        val hideOnlyEngine = AdBlockEngine(
+            AndroidRulesetV1(
+                cosmeticGlobal = listOf(".global-ad"),
+                cosmeticByDomain = mapOf(
+                    "news.example.com" to CosmeticDomainRules(hide = listOf(".promo-box"))
+                )
+            )
+        )
+        val newsCss = hideOnlyEngine.getCosmeticCssForHost("news.example.com")
+        assertTrue(newsCss.contains(".global-ad"))
+        assertTrue(newsCss.contains(".promo-box"))
+        assertTrue(newsCss.endsWith("{ display: none !important; }"))
+    }
+
+    @Test
     fun bundledAssetRulesetParsesCleanlyAndAllowsGooglevideo() {
         val assetFile = File("src/main/assets/adblock/ruleset.v1.json")
         assertTrue("Bundled ruleset.v1.json must exist", assetFile.exists())
-        val raw = RulesetJson.decode(assetFile.readText(Charsets.UTF_8))
+        val raw = assetFile.inputStream().buffered().use { RulesetJson.decodeStream(it) }
         val engine = AdBlockEngine(raw)
 
         assertTrue(
@@ -230,5 +262,53 @@ class AdBlockEngineTest {
 
         assertEquals("example.co.uk", DomainUtils.getRegistrableDomain("sub.news.example.co.uk"))
         assertEquals(RequestTypeGuesser.TYPE_SCRIPT, RequestTypeGuesser.guess("https://a.com/app.js?v=1", false))
+    }
+
+    @Test
+    fun abpPatternSyntaxMatchesLikeUblockOrigin() {
+        fun m(p: String, url: String) = AbpPattern.toRegex(p).matcher(url).find()
+        assertTrue(m("||google-analytics.com^", "https://www.google-analytics.com/analytics.js"))
+        assertTrue(m("||google-analytics.com^", "https://google-analytics.com"))
+        assertFalse(m("||google-analytics.com^", "https://notgoogle-analytics.com/x"))
+        assertFalse(m("||google-analytics.com^", "https://example.com/?u=google-analytics.com"))
+        assertTrue(m("/ads/*/banner^", "https://x.com/ads/a/b/banner?x=1"))
+        assertTrue(m("|https://ads.", "https://ads.example.com/"))
+        assertFalse(m("|https://ads.", "https://x.com/?https://ads."))
+        assertTrue(m(".gif|", "https://x.com/a.gif"))
+        assertFalse(m(".gif|", "https://x.com/a.gif?x"))
+    }
+
+    @Test
+    fun blockedResponseBodyFailsLikeANetworkError() {
+        val stream = com.nyx.browser.adblock.BlockedInputStream()
+        for (op in listOf<() -> Unit>({ stream.available() }, { stream.read() }, { stream.read(ByteArray(8), 0, 8) })) {
+            var threw = false
+            try {
+                op()
+            } catch (_: java.io.IOException) {
+                threw = true
+            }
+            assertTrue("blocked body must fail so WebView raises net::ERR_FAILED", threw)
+        }
+    }
+
+    @Test
+    fun exceptionOnlyOverridesWhenSomethingBlocked() {
+        val engine = AdBlockEngine(
+            AndroidRulesetV1(
+                blockedDomains = listOf("tracker.example"),
+                urlRules = listOf(
+                    UrlRule(pattern = "||cdn.example.org^", token = "cdn", isException = true),
+                    UrlRule(pattern = "||ads.example.org^", token = "ads", thirdParty = true),
+                    UrlRule(pattern = "||px.example.org^", token = "", excludedDomains = listOf("example.org"))
+                )
+            )
+        )
+        assertTrue(engine.shouldBlock("https://a.tracker.example/p", "https://site.test/", false).blocked)
+        assertTrue(engine.shouldBlock("https://ads.example.org/x.js", "https://site.test/", false).blocked)
+        assertFalse(engine.shouldBlock("https://ads.example.org/x.js", "https://www.example.org/", false).blocked)
+        assertTrue(engine.shouldBlock("https://px.example.org/1.gif", "https://site.test/", false).blocked)
+        assertFalse(engine.shouldBlock("https://px.example.org/1.gif", "https://www.example.org/", false).blocked)
+        assertFalse(engine.shouldBlock("https://cdn.example.org/lib.js", "https://site.test/", false).blocked)
     }
 }

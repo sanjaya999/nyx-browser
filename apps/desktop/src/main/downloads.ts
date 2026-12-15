@@ -7,23 +7,37 @@ export class Downloads {
   readonly dispose: () => void;
 
   constructor(session: Session, changed: () => void) {
+    const detach = new Set<() => void>();
     const start = (_: Electron.Event, item: DownloadItem) => {
       const id = ++this.next;
       const info = { id, name: item.getFilename(), received: 0, total: item.getTotalBytes(), status: 'progressing' };
       this.items.set(id, { info, item });
-      item.on('updated', (_, status) => {
+      const updated = (_: Electron.Event, status: string) => {
         Object.assign(info, { status, received: item.getReceivedBytes(), total: item.getTotalBytes() });
         changed();
-      });
-      item.once('done', (_, status) => {
+      };
+      const done = (_: Electron.Event, status: string) => {
+        cleanup();
         Object.assign(info, { status, received: item.getReceivedBytes() });
         this.items.set(id, { info, path: status === 'completed' ? item.getSavePath() : undefined });
         changed();
-      });
+      };
+      const cleanup = () => {
+        item.removeListener('updated', updated);
+        item.removeListener('done', done);
+        detach.delete(cleanup);
+      };
+      detach.add(cleanup);
+      item.on('updated', updated);
+      item.once('done', done);
       changed();
     };
     session.on('will-download', start);
-    this.dispose = () => session.removeListener('will-download', start);
+    this.dispose = () => {
+      session.removeListener('will-download', start);
+      for (const cleanup of detach) cleanup();
+      this.items.clear();
+    };
   }
 
   list() { return Array.from(this.items.values(), x => x.info).reverse(); }

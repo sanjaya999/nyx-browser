@@ -1,4 +1,4 @@
-import { isSameOrSubdomain, normalizeHost, registrableDomain } from './host-utils';
+import { hostInSet, httpSchemeOf, isSameOrSubdomain, normalizeHost, registrableDomain } from './host-utils';
 import type { TrackingParamsConfig } from './types';
 
 export interface CleanUrlResult {
@@ -13,7 +13,8 @@ interface CompiledTrackingParams {
   prefixes: string[];
   global: Set<string>;
   scoped: Map<string, Set<string>>;
-  exceptHosts: string[];
+  /** Matched against the host and each of its parents (same as isSameOrSubdomain). */
+  exceptHosts: Set<string>;
 }
 
 const compiledCache = new WeakMap<TrackingParamsConfig, CompiledTrackingParams>();
@@ -29,7 +30,7 @@ function compile(config: TrackingParamsConfig): CompiledTrackingParams {
     prefixes: config.globalPrefixes.map((p) => p.toLowerCase()),
     global: new Set(config.globalParams.map((p) => p.toLowerCase())),
     scoped,
-    exceptHosts: config.exceptHosts.map(normalizeHost),
+    exceptHosts: new Set(config.exceptHosts.map(normalizeHost)),
   };
   compiledCache.set(config, c);
   return c;
@@ -37,26 +38,29 @@ function compile(config: TrackingParamsConfig): CompiledTrackingParams {
 
 /**
  * Scoped param sets that apply to `host`: the host itself and every parent
- * domain down to (and including) its registrable domain.
+ * domain down to (and including) its registrable domain. The registrable
+ * domain (a tldts lookup) is only computed when a parent actually has an
+ * entry, which is rare.
  */
 function scopedSetsFor(host: string, scoped: Map<string, Set<string>>): Set<string>[] {
   const out: Set<string>[] = [];
   if (scoped.size === 0) return out;
-  const reg = registrableDomain(host);
-  let h = host;
-  for (;;) {
-    const s = scoped.get(h);
-    if (s) out.push(s);
-    if (h === reg) break;
-    const dot = h.indexOf('.');
-    if (dot === -1) break;
-    h = h.slice(dot + 1);
-    if (!isSameOrSubdomain(h, reg)) break;
+  const own = scoped.get(host);
+  if (own) out.push(own);
+  let reg: string | undefined;
+  for (let dot = host.indexOf('.'); dot !== -1; dot = host.indexOf('.', dot + 1)) {
+    const s = scoped.get(host.slice(dot + 1));
+    if (!s) continue;
+    reg ??= registrableDomain(host);
+    // Parents stop at the registrable domain: `com` never applies to `youtube.com`.
+    if (host === reg || !isSameOrSubdomain(host.slice(dot + 1), reg)) break;
+    out.push(s);
   }
   return out;
 }
 
 function decodeKey(rawKey: string): string {
+  if (rawKey.indexOf('%') === -1 && rawKey.indexOf('+') === -1) return rawKey; // nothing to decode
   try {
     return decodeURIComponent(rawKey.replace(/\+/g, ' '));
   } catch {
@@ -75,33 +79,33 @@ function decodeKey(rawKey: string): string {
  * - returns the input string unchanged when nothing was removed.
  */
 export function cleanUrl(rawUrl: string, config: TrackingParamsConfig): CleanUrlResult {
-  const unchanged: CleanUrlResult = { url: rawUrl, changed: false, removedParams: [] };
-  if (typeof rawUrl !== 'string' || rawUrl.length === 0) return unchanged;
-
+  if (typeof rawUrl !== 'string' || rawUrl.length === 0) return unchanged(rawUrl);
+  // Fast paths (no URL parsing, no slicing): most URLs have no query at all.
+  const qIdx = rawUrl.indexOf('?');
+  if (qIdx === -1) return unchanged(rawUrl);
   const hashIdx = rawUrl.indexOf('#');
-  const beforeHash = hashIdx === -1 ? rawUrl : rawUrl.slice(0, hashIdx);
-  const hash = hashIdx === -1 ? '' : rawUrl.slice(hashIdx);
-  const qIdx = beforeHash.indexOf('?');
-  if (qIdx === -1 || qIdx === beforeHash.length - 1) return unchanged;
+  if (hashIdx !== -1 && hashIdx < qIdx) return unchanged(rawUrl); // the `?` is inside the fragment
+  const queryEnd = hashIdx === -1 ? rawUrl.length : hashIdx;
+  if (qIdx === queryEnd - 1) return unchanged(rawUrl); // empty query
+  if (httpSchemeOf(rawUrl) === null) return unchanged(rawUrl); // the parser would not yield http(s)
 
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
   } catch {
-    return unchanged;
+    return unchanged(rawUrl);
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return unchanged;
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return unchanged(rawUrl);
   const host = normalizeHost(parsed.hostname);
-  if (!host) return unchanged;
+  if (!host) return unchanged(rawUrl);
 
   const c = compile(config);
-  for (const ex of c.exceptHosts) {
-    if (isSameOrSubdomain(host, ex)) return unchanged;
-  }
+  if (c.exceptHosts.size > 0 && hostInSet(host, c.exceptHosts)) return unchanged(rawUrl);
   const scopedSets = scopedSetsFor(host, c.scoped);
 
-  const base = beforeHash.slice(0, qIdx);
-  const segments = beforeHash.slice(qIdx + 1).split('&');
+  const base = rawUrl.slice(0, qIdx);
+  const hash = rawUrl.slice(queryEnd);
+  const segments = rawUrl.slice(qIdx + 1, queryEnd).split('&');
   const kept: string[] = [];
   const removed: string[] = [];
 
@@ -134,7 +138,11 @@ export function cleanUrl(rawUrl: string, config: TrackingParamsConfig): CleanUrl
     else kept.push(seg);
   }
 
-  if (removed.length === 0) return unchanged;
+  if (removed.length === 0) return unchanged(rawUrl);
   const query = kept.some((s) => s.length > 0) ? `?${kept.join('&')}` : '';
   return { url: `${base}${query}${hash}`, changed: true, removedParams: removed };
+}
+
+function unchanged(rawUrl: string): CleanUrlResult {
+  return { url: rawUrl, changed: false, removedParams: [] };
 }

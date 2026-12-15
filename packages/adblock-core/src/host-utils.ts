@@ -8,6 +8,33 @@ export function normalizeHost(host: string): string {
   return h;
 }
 
+const HTTPS = 'https';
+
+/**
+ * The scheme the WHATWG URL parser would give `rawUrl`, if it is `http` or
+ * `https`, otherwise `null`. Reads only a few characters and allocates nothing.
+ * It applies the parser's own pre-processing: leading C0 control or space
+ * characters are skipped, and ASCII tab/newline is ignored anywhere. A
+ * non-null result does not mean the URL is valid. A null result means
+ * `new URL(rawUrl).protocol` is neither `http:` nor `https:` (or it throws).
+ */
+export function httpSchemeOf(rawUrl: string): 'http' | 'https' | null {
+  const n = rawUrl.length;
+  let i = 0;
+  while (i < n && rawUrl.charCodeAt(i) <= 0x20) i++; // leading C0 control or space
+  let matched = 0; // characters of "https" matched so far
+  for (; i < n; i++) {
+    const c = rawUrl.charCodeAt(i);
+    if (c === 0x09 || c === 0x0a || c === 0x0d) continue; // tab / newline are dropped anywhere
+    if (matched === 4 && c === 0x3a) return 'http';
+    if (matched === 5) return c === 0x3a ? 'https' : null;
+    // `| 0x20` lower-cases ASCII letters; only "H"/"h" etc. map onto the expected letter.
+    if ((c | 0x20) !== HTTPS.charCodeAt(matched)) return null;
+    matched++;
+  }
+  return null;
+}
+
 /** Hostname of an absolute URL, or `null` when it cannot be parsed. */
 export function hostnameOf(rawUrl: string): string | null {
   try {

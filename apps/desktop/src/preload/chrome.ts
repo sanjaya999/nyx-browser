@@ -7,6 +7,12 @@ const bridge: Window['nyxChrome'] = {
   subscribe(callback) {
     ipcRenderer.on('nyx:state', (_, state) => callback(state));
   },
+  onMemory(callback) {
+    ipcRenderer.on('nyx:memory', (_, report) => callback(report));
+  },
+  onPurged(callback) {
+    ipcRenderer.on('nyx:purged', (_, slept) => callback(slept));
+  },
   focusAddress(callback) {
     ipcRenderer.on('nyx:focus', () => callback());
   },

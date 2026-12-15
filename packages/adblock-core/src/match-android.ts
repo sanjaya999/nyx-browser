@@ -33,8 +33,12 @@ export interface AndroidMatchResult {
 
 interface CompiledRule {
   rule: AndroidUrlRule;
-  re: RegExp;
-  types: Set<string> | null;
+  /** Compiled on first use; `null` when the pattern is not a valid RegExp. */
+  re: RegExp | null | undefined;
+  /** `resourceTypes` is non-empty. */
+  typed: boolean;
+  /** Bit set of `resourceTypes` (unknown names set no bit, so they never match). */
+  types: number;
 }
 
 const SEPARATOR = '(?:[^a-z0-9_.%-]|$)';
@@ -103,12 +107,102 @@ function normalizeType(t: string | undefined): CanonicalResourceType {
   }
 }
 
-function tokenizeUrl(lowerUrl: string): Set<string> {
-  const out = new Set<string>();
-  const re = /[a-z0-9]+/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(lowerUrl)) !== null) if (m[0].length >= 3) out.add(m[0]);
+const TYPE_BITS: ReadonlyMap<string, number> = new Map<CanonicalResourceType, number>([
+  ['script', 1 << 0],
+  ['image', 1 << 1],
+  ['stylesheet', 1 << 2],
+  ['xmlhttprequest', 1 << 3],
+  ['subdocument', 1 << 4],
+  ['media', 1 << 5],
+  ['font', 1 << 6],
+  ['object', 1 << 7],
+  ['ping', 1 << 8],
+  ['websocket', 1 << 9],
+  ['other', 1 << 10],
+  ['document', 1 << 11],
+]);
+
+/** Shared result for the common "not blocked" case. Frozen: callers must not mutate results. */
+const NONE: AndroidMatchResult = Object.freeze({ blocked: false, match: null, exception: false }) as AndroidMatchResult;
+
+const NETWORK_SCHEME = /^(?:https?|wss?):\/\//i;
+
+/** `[a-z0-9]{3,}` runs of the lower-cased URL, in order (repeats included). */
+function tokenizeUrl(lowerUrl: string): string[] {
+  const out: string[] = [];
+  let start = -1;
+  for (let i = 0; i <= lowerUrl.length; i++) {
+    const c = i < lowerUrl.length ? lowerUrl.charCodeAt(i) : 0;
+    if ((c >= 0x61 && c <= 0x7a) || (c >= 0x30 && c <= 0x39)) {
+      if (start === -1) start = i;
+    } else if (start !== -1) {
+      if (i - start >= 3) out.push(lowerUrl.slice(start, i));
+      start = -1;
+    }
+  }
   return out;
+}
+
+/** One-entry memo of the last source URL: consecutive requests usually come from the same page. */
+interface SourceMemo {
+  url: string | null;
+  host: string | null;
+  regOf: string | null;
+  reg: string;
+}
+
+/**
+ * Per-request state. The source host and the party are computed only when a
+ * candidate rule needs them (most requests are decided without them).
+ */
+interface MatchContext {
+  lowerUrl: string;
+  host: string;
+  type: CanonicalResourceType;
+  typeBit: number;
+  sourceUrl: string | null | undefined;
+  memo: SourceMemo;
+  srcHost: string | null | undefined; // undefined = not computed yet
+  thirdParty: boolean | null | undefined; // undefined = not computed yet
+}
+
+function srcHostOf(ctx: MatchContext): string | null {
+  if (ctx.srcHost === undefined) {
+    const url = ctx.sourceUrl;
+    if (!url) {
+      ctx.srcHost = null;
+    } else {
+      const memo = ctx.memo;
+      if (url !== memo.url) {
+        memo.url = url;
+        memo.host = hostnameOf(url);
+      }
+      ctx.srcHost = memo.host;
+    }
+  }
+  return ctx.srcHost;
+}
+
+/** true = third-party, false = first-party (or a document), null = unknown. */
+function thirdPartyOf(ctx: MatchContext): boolean | null {
+  if (ctx.thirdParty === undefined) {
+    if (ctx.type === 'document') {
+      ctx.thirdParty = false;
+    } else {
+      const src = srcHostOf(ctx);
+      if (!src) {
+        ctx.thirdParty = null;
+      } else {
+        const memo = ctx.memo;
+        if (src !== memo.regOf) {
+          memo.regOf = src;
+          memo.reg = registrableDomain(src);
+        }
+        ctx.thirdParty = registrableDomain(ctx.host) !== memo.reg;
+      }
+    }
+  }
+  return ctx.thirdParty;
 }
 
 export class AndroidMatcher {
@@ -116,18 +210,15 @@ export class AndroidMatcher {
   private readonly exceptions: Set<string>;
   private readonly blockIndex = new Map<string, CompiledRule[]>();
   private readonly exceptionIndex = new Map<string, CompiledRule[]>();
+  private readonly memo: SourceMemo = { url: null, host: null, regOf: null, reg: '' };
 
   constructor(ruleset: AndroidRulesetV1) {
     this.blocked = new Set(ruleset.blockedDomains);
     this.exceptions = new Set(ruleset.exceptionDomains);
     for (const rule of ruleset.urlRules) {
-      let re: RegExp;
-      try {
-        re = patternToRegExp(rule.pattern);
-      } catch {
-        continue;
-      }
-      const compiled: CompiledRule = { rule, re, types: rule.resourceTypes.length ? new Set(rule.resourceTypes) : null };
+      let types = 0;
+      for (const t of rule.resourceTypes) types |= TYPE_BITS.get(t) ?? 0;
+      const compiled: CompiledRule = { rule, re: undefined, typed: rule.resourceTypes.length > 0, types };
       const index = rule.isException ? this.exceptionIndex : this.blockIndex;
       const bucket = index.get(rule.token);
       if (bucket) bucket.push(compiled);
@@ -136,19 +227,23 @@ export class AndroidMatcher {
   }
 
   match(req: AndroidMatchRequest): AndroidMatchResult {
-    const none: AndroidMatchResult = { blocked: false, match: null, exception: false };
-    const lowerUrl = req.url.toLowerCase();
-    if (!/^(?:https?|wss?):\/\//.test(lowerUrl)) return none;
+    // Scheme check on the raw string first, so non-network URLs allocate nothing.
+    if (!NETWORK_SCHEME.test(req.url)) return NONE;
     const host = hostnameOf(req.url);
-    if (!host) return none;
+    if (!host) return NONE;
     const type = normalizeType(req.type);
-    const srcHost = req.sourceUrl ? hostnameOf(req.sourceUrl) : null;
-    let thirdParty: boolean | null = null;
-    if (srcHost && type !== 'document') thirdParty = registrableDomain(host) !== registrableDomain(srcHost);
-    else if (type === 'document') thirdParty = false;
-
+    const lowerUrl = req.url.toLowerCase();
     const tokens = tokenizeUrl(lowerUrl);
-    const ctx = { lowerUrl, type, thirdParty, srcHost };
+    const ctx: MatchContext = {
+      lowerUrl,
+      host,
+      type,
+      typeBit: TYPE_BITS.get(type)!,
+      sourceUrl: req.sourceUrl,
+      memo: this.memo,
+      srcHost: undefined,
+      thirdParty: undefined,
+    };
 
     let match: AndroidMatchResult['match'] = null;
     let rule: AndroidUrlRule | undefined;
@@ -161,7 +256,7 @@ export class AndroidMatcher {
         rule = hit.rule;
       }
     }
-    if (!match) return none;
+    if (!match) return NONE;
 
     if (hostInSet(host, this.exceptions)) return { blocked: false, match, exception: true, rule };
     const ex = this.findRule(this.exceptionIndex, tokens, ctx);
@@ -169,42 +264,46 @@ export class AndroidMatcher {
     return { blocked: true, match, exception: false, rule };
   }
 
-  private findRule(
-    index: Map<string, CompiledRule[]>,
-    tokens: Set<string>,
-    ctx: { lowerUrl: string; type: CanonicalResourceType; thirdParty: boolean | null; srcHost: string | null },
-  ): CompiledRule | null {
-    const check = (bucket: CompiledRule[] | undefined): CompiledRule | null => {
-      if (!bucket) return null;
-      for (const c of bucket) if (this.ruleApplies(c, ctx)) return c;
-      return null;
-    };
+  private findRule(index: Map<string, CompiledRule[]>, tokens: readonly string[], ctx: MatchContext): CompiledRule | null {
+    let visited: CompiledRule[][] | null = null;
     for (const t of tokens) {
-      const hit = check(index.get(t));
-      if (hit) return hit;
+      const bucket = index.get(t);
+      if (!bucket) continue;
+      if (!visited) visited = [bucket];
+      else if (visited.includes(bucket)) continue; // token repeated in the URL
+      else visited.push(bucket);
+      for (const c of bucket) if (this.ruleApplies(c, ctx)) return c;
     }
-    return check(index.get(''));
+    const wildcard = index.get('');
+    if (wildcard) for (const c of wildcard) if (this.ruleApplies(c, ctx)) return c;
+    return null;
   }
 
-  private ruleApplies(
-    c: CompiledRule,
-    ctx: { lowerUrl: string; type: CanonicalResourceType; thirdParty: boolean | null; srcHost: string | null },
-  ): boolean {
+  private ruleApplies(c: CompiledRule, ctx: MatchContext): boolean {
     const r = c.rule;
-    if (c.types) {
-      if (!c.types.has(ctx.type)) return false;
+    if (c.typed) {
+      if ((c.types & ctx.typeBit) === 0) return false;
     } else if (ctx.type === 'document') {
       return false;
     }
-    if (r.thirdParty !== null && r.thirdParty !== ctx.thirdParty) return false;
+    if (r.thirdParty !== null && r.thirdParty !== thirdPartyOf(ctx)) return false;
     if (r.domains.length > 0) {
-      if (!ctx.srcHost) return false;
-      if (!r.domains.some((d) => hostMatchesDomainEntry(ctx.srcHost!, d))) return false;
+      const src = srcHostOf(ctx);
+      if (!src) return false;
+      if (!r.domains.some((d) => hostMatchesDomainEntry(src, d))) return false;
     }
-    if (r.excludedDomains.length > 0 && ctx.srcHost) {
-      if (r.excludedDomains.some((d) => hostMatchesDomainEntry(ctx.srcHost!, d))) return false;
+    if (r.excludedDomains.length > 0) {
+      const src = srcHostOf(ctx);
+      if (src && r.excludedDomains.some((d) => hostMatchesDomainEntry(src, d))) return false;
     }
-    return c.re.test(ctx.lowerUrl);
+    if (c.re === undefined) {
+      try {
+        c.re = patternToRegExp(r.pattern);
+      } catch {
+        c.re = null; // not a valid RegExp: the rule never applies
+      }
+    }
+    return c.re !== null && c.re.test(ctx.lowerUrl);
   }
 }
 
@@ -249,12 +348,13 @@ export function getAndroidCosmetics(ruleset: AndroidRulesetV1, host: string, opt
   const scriptlets: Array<{ name: string; args: string[] }> = [];
   const seenScriptlets = new Set<string>();
   for (const k of keys) {
-    const e = ruleset.cosmeticByDomain[k];
+    // Own keys only: a host label such as `constructor` must not hit Object.prototype.
+    const e = Object.hasOwn(ruleset.cosmeticByDomain, k) ? ruleset.cosmeticByDomain[k] : undefined;
     if (e) {
       for (const s of e.hide) hide.add(s);
       for (const s of e.unhide) unhide.add(s);
     }
-    const sc = ruleset.scriptletsByDomain[k];
+    const sc = Object.hasOwn(ruleset.scriptletsByDomain, k) ? ruleset.scriptletsByDomain[k] : undefined;
     if (sc) {
       for (const s of sc) {
         const key = JSON.stringify(s);

@@ -55,8 +55,35 @@ export class NyxBlockingContext {
       return !!profile && network.test(url) && profile.mode(hostname(url)) !== 'off';
     };
     ipcMain.handle('@ghostery/adblocker/inject-cosmetic-filters', (event, url, msg) => {
-      if (enabled(event.sender) && event.senderFrame?.url === url && network.test(url))
-        return this.engine.onInjectCosmeticFilters(event, url, msg);
+      if (!enabled(event.sender) || event.senderFrame?.url !== url || !network.test(url)) return;
+      const host = hostname(url);
+      const isFirstRun = msg === undefined;
+      const parts = host.split('.');
+      const domain = parts.length >= 2 ? parts.slice(-2).join('.') : host;
+      const { active, styles } = this.engine.getCosmeticsFilters({
+        domain,
+        hostname: host,
+        url,
+        classes: msg?.classes,
+        hrefs: msg?.hrefs,
+        ids: msg?.ids,
+        getBaseRules: isFirstRun,
+        // Never run async uBO scriptlets via executeJavaScript: they collide with
+        // page bootstraps (e.g., YouTube Polymer / Trusted Types) and blank sites.
+        // Safe CSS cosmetic hiding + our targeted main-world defuser handle ads cleanly.
+        getInjectionRules: false,
+        getExtendedRules: false,
+        getRulesFromHostname: isFirstRun,
+        getRulesFromDOM: !isFirstRun,
+        callerContext: {
+          frameId: event.frameId,
+          processId: event.processId,
+          lifecycle: msg?.lifecycle,
+        },
+      });
+      if (active && styles.length > 0) {
+        return event.sender.insertCSS(styles, { cssOrigin: 'user' });
+      }
     });
     ipcMain.handle('@ghostery/adblocker/is-mutation-observer-enabled', event =>
       enabled(event.sender) && this.engine.onIsMutationObserverEnabled(event));
@@ -72,6 +99,9 @@ export class NyxBlockingContext {
     });
   }
 
+  // Only live tab IDs can acquire counters or HTTPS fallback state. Late
+  // requests are still filtered, but cannot recreate a detached tab's entries.
+  track(id: number) { this.counts.set(id, 0); }
   count(id: number) { return this.counts.get(id) ?? 0; }
   forget(id: number) {
     this.counts.delete(id);
@@ -90,7 +120,7 @@ export class NyxBlockingContext {
     if (!shouldUpgradeToHttps(from, httpsFirst, this.fallbacks.get(ses))) return from;
     const profile = this.profiles.get(ses);
     const to = profile?.mode(hostname(url)) === 'off' ? url : cleanUrl(url, trackingParams).url;
-    this.upgrades.set(id, { from: to.replace(/^https:/, 'http:'), to });
+    if (this.counts.has(id)) this.upgrades.set(id, { from: to.replace(/^https:/, 'http:'), to });
     return to;
   }
 
@@ -129,13 +159,14 @@ export class NyxBlockingContext {
         if (prior?.from === target) fallbacks.add(hostname(target));
         if (target.startsWith('http:') && shouldUpgradeToHttps(target, httpsFirst, fallbacks)) {
           const to = target.replace(/^http:/, 'https:');
-          this.upgrades.set(id, { from: target, to });
+          if (this.counts.has(id)) this.upgrades.set(id, { from: target, to });
           target = to;
         }
         if (target !== d.url) return done({ redirectURL: target });
       }
+      if (main) return done({});
 
-      const source = main ? d.url : d.referrer || d.webContents?.getURL() || '';
+      const source = d.referrer || d.webContents?.getURL() || '';
       const request = fromElectronDetails({ ...d, referrer: source });
       if (request.type === 'other') request.guessTypeOfRequest();
       let result = this.engine.match(request);
@@ -148,15 +179,11 @@ export class NyxBlockingContext {
         }
       }
       if (!result.match && !result.redirect) return done({});
-      if (id !== undefined) {
+      if (id !== undefined && this.counts.has(id)) {
         this.counts.set(id, this.count(id) + 1);
         this.changed(id);
       }
-      done(result.redirect && !main ? { redirectURL: result.redirect.dataUrl } : { cancel: true });
-    });
-    ses.webRequest.onHeadersReceived((d, done) => {
-      if (mode(d) === 'off') return done({});
-      this.engine.onHeadersReceived(d, done);
+      done(result.redirect ? { redirectURL: result.redirect.dataUrl } : { cancel: true });
     });
   }
 }

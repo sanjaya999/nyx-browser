@@ -26,19 +26,25 @@ import {
   getAndroidCosmetics,
   isFallbackError,
   isIpInRanges,
+  isSupportedSelector,
   isUnsafeFilterLine,
   loadRuleConfigs,
   matchDesktop,
   parseAndroidLine,
   preprocess,
+  pruneRedundantSubdomains,
   readSeedDomains,
   resolveFilterMode,
   shouldUpgradeToHttps,
+  tokenCandidates,
+  upgradeUrl,
   validateListText,
+  GENERIC_TOKENS,
   type AndroidRulesetV1,
   type FetchAllResult,
   type FetchLike,
 } from '../src/index';
+import { httpSchemeOf } from '../src/host-utils';
 import { FILTER_SOURCES } from '../src/sources';
 
 interface UrlCleanCase {
@@ -67,6 +73,36 @@ function vectors<T>(file: string): T[] {
 }
 
 const configs = loadRuleConfigs();
+
+/** Domain-list decision for `host`: "any" = any matching exception wins (TS + Kotlin matchers), "nearest" = nearest label wins. */
+function domainDecision(host: string, blocked: ReadonlySet<string>, exceptions: ReadonlySet<string>, mode: 'any' | 'nearest'): boolean {
+  let blockedHit = false;
+  let exceptionHit = false;
+  for (let h = host; ; ) {
+    if (exceptions.has(h)) {
+      if (mode === 'nearest') return false;
+      exceptionHit = true;
+    }
+    if (blocked.has(h)) {
+      if (mode === 'nearest') return true;
+      blockedHit = true;
+    }
+    const dot = h.indexOf('.');
+    if (dot === -1) break;
+    h = h.slice(dot + 1);
+  }
+  return blockedHit && !exceptionHit;
+}
+
+/** Every listed domain, a child of each, and the extra hosts. */
+function probeHosts(domains: Iterable<string>, extra: string[] = []): string[] {
+  const out = new Set(extra);
+  for (const d of domains) {
+    out.add(d);
+    out.add(`zz.${d}`);
+  }
+  return [...out];
+}
 
 /* -------------------------------------------------------------------------- */
 
@@ -133,6 +169,137 @@ describe('https-first', () => {
     expect(isFallbackError('net::ERR_SSL_PROTOCOL_ERROR', configs.httpsFirst)).toBe(true);
     expect(isFallbackError('SSL_UNTRUSTED', configs.httpsFirst)).toBe(true);
     expect(isFallbackError('ERR_NAME_NOT_RESOLVED', configs.httpsFirst)).toBe(false);
+  });
+});
+
+/* -------------------------------------------------------------------------- */
+
+describe('hot-path fast exits', () => {
+  const RealURL = globalThis.URL;
+  let constructed = 0;
+  beforeAll(() => {
+    class CountingURL extends RealURL {
+      constructor(url: string | URL, base?: string | URL) {
+        constructed++;
+        super(url, base);
+      }
+    }
+    globalThis.URL = CountingURL as typeof URL;
+  });
+  afterAll(() => {
+    globalThis.URL = RealURL;
+  });
+
+  it('httpSchemeOf agrees with the WHATWG URL parser', () => {
+    const oracle = (s: string): 'http' | 'https' | null => {
+      try {
+        const p = new RealURL(s).protocol;
+        return p === 'http:' ? 'http' : p === 'https:' ? 'https' : null;
+      } catch {
+        return null;
+      }
+    };
+    const prefixes = ['', ' ', '\t', '\n', '\u0000', '\u001f', '\u00a0', '\ufeff'];
+    const schemes = ['http', 'HTTP', 'hTtP', 'https', 'HTTPS', 'ht\ttp', 'htt\np', 'http\r', 'httpss', 'htp', 'ftp', 'h', '', 'http\u017f', '\u212attp', 'ws', 'javascript'];
+    const rests = [':', '://', ':\t//', '//', ':example.com', ''];
+    const hosts = ['example.com/', 'exa mple.com', '', '[::1]/'];
+    let checked = 0;
+    for (const p of prefixes) {
+      for (const scheme of schemes) {
+        for (const rest of rests) {
+          for (const host of hosts) {
+            const input = p + scheme + rest + host;
+            const expected = oracle(input);
+            const got = httpSchemeOf(input);
+            // A known http(s) scheme must be detected; a detected one may only differ when the URL is invalid anyway.
+            if (expected !== null) expect(got, JSON.stringify(input)).toBe(expected);
+            else if (got !== null) expect(RealURL.canParse(input), JSON.stringify(input)).toBe(false);
+            checked++;
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(3000);
+    expect(httpSchemeOf('HTTP://Example.COM/')).toBe('http');
+    expect(httpSchemeOf('  https://x.example/')).toBe('https');
+    expect(httpSchemeOf('data:text/html,x')).toBeNull();
+    expect(httpSchemeOf('')).toBeNull();
+  });
+
+  it('cleanUrl returns URLs without a query (or not http/https) untouched, without parsing them', () => {
+    const inputs = [
+      'https://example.com/path',
+      'https://example.com/#?utm_source=x',
+      'https://example.com/?',
+      'https://example.com/?#frag',
+      'mailto:someone@example.com?utm_source=1',
+      'javascript:void(0)?utm_source=1',
+      'data:text/html,a?utm_source=1',
+      '//example.com/?utm_source=1',
+      'about:blank',
+      'not a url',
+      '',
+    ];
+    for (const input of inputs) {
+      constructed = 0;
+      expect(cleanUrl(input, configs.trackingParams), JSON.stringify(input)).toEqual({ url: input, changed: false, removedParams: [] });
+      expect(constructed, JSON.stringify(input)).toBe(0);
+    }
+    // URLs the parser reads as https still take the full path (the query is kept byte for byte).
+    expect(cleanUrl(' HTTPS://example.com/?utm_source=x&a=1', configs.trackingParams)).toEqual({ url: ' HTTPS://example.com/?a=1', changed: true, removedParams: ['utm_source'] });
+  });
+
+  it('HTTPS-First decides non-http URLs without parsing them, with the same reason', () => {
+    const inputs = [
+      'https://example.com/',
+      'HTTPS://EXAMPLE.COM/',
+      ' https://example.com',
+      'https:example.com',
+      'ftp://example.com/',
+      'ws://example.com/',
+      'javascript:alert(1)',
+      'about:blank',
+      'data:text/plain,x',
+      'mailto:a@b.c',
+      'httpx://example.com',
+      'not a url',
+      '//example.com/x',
+      '',
+    ];
+    for (const input of inputs) {
+      constructed = 0;
+      const reason = RealURL.canParse(input) ? 'not-http' : 'invalid-url';
+      expect(decideHttpsUpgrade(input, configs.httpsFirst, ['example.com']), JSON.stringify(input)).toEqual({ upgrade: false, url: input, reason });
+      expect(shouldUpgradeToHttps(input, configs.httpsFirst, new Set(['example.com']))).toBe(false);
+      expect(upgradeUrl(input, configs.httpsFirst)).toBeNull();
+      expect(constructed, JSON.stringify(input)).toBe(0);
+    }
+    // Anything the parser reads as http: still gets the full decision.
+    const canonical = decideHttpsUpgrade('http://example.com/', configs.httpsFirst, []);
+    expect(canonical).toEqual({ upgrade: true, url: 'https://example.com/', reason: 'upgrade' });
+    for (const input of [' http://example.com/', 'HTTP://Example.COM/', 'ht\ttp://example.com/', '\nhttp://example.com', 'http:example.com']) {
+      expect(decideHttpsUpgrade(input, configs.httpsFirst, []), JSON.stringify(input)).toEqual(canonical);
+      expect(upgradeUrl(input, configs.httpsFirst)).toBe('https://example.com/');
+    }
+    for (const fallback of [new Set(['example.com']), new Set(['EXAMPLE.com.']), ['Example.COM']]) {
+      expect(decideHttpsUpgrade('http://example.com/', configs.httpsFirst, fallback).reason).toBe('fallback-host');
+    }
+    expect(decideHttpsUpgrade('http://a.b.test/', configs.httpsFirst).reason).toBe('never-upgrade-host');
+    expect(decideHttpsUpgrade('http://neverssl.com/', configs.httpsFirst).reason).toBe('never-upgrade-host');
+    expect(decideHttpsUpgrade('http://sub.neverssl.com/', configs.httpsFirst).reason).toBe('never-upgrade-host');
+    expect(decideHttpsUpgrade('http://xneverssl.com/', configs.httpsFirst).reason).toBe('upgrade');
+  });
+
+  it('android matcher: the per-source memo never leaks between requests', () => {
+    const { ruleset: r } = compileAndroid(['||tracker.example^$third-party', '/ads.js$~third-party'].join('\n'), { ...configs, generatedAt: 'x' });
+    const m = createAndroidMatcher(r);
+    const req = (url: string, sourceUrl: string | null) => m.match({ url, sourceUrl, type: 'script' }).blocked;
+    expect(req('https://tracker.example/t.js', 'https://site.example/')).toBe(true);
+    expect(req('https://tracker.example/t.js', 'https://www.tracker.example/')).toBe(false);
+    expect(req('https://tracker.example/t.js', 'https://site.example/')).toBe(true);
+    expect(req('https://site.example/ads.js', 'https://site.example/')).toBe(true);
+    expect(req('https://site.example/ads.js', 'https://other.example/')).toBe(false);
+    expect(req('https://site.example/ads.js', 'https://www.site.example/')).toBe(true);
   });
 });
 
@@ -382,6 +549,190 @@ describe('compile-android', () => {
     expect(yt.scriptlets.length).toBeGreaterThan(0);
     const other = getAndroidCosmetics(ruleset, 'example.com', { includeGlobal: false });
     expect(other.hide).toEqual([]);
+    // Host labels that are Object.prototype keys are plain hosts.
+    expect(getAndroidCosmetics(ruleset, 'x.constructor').hide).toEqual(ruleset.cosmeticGlobal);
+    expect(getAndroidCosmetics(ruleset, 'tostring.valueof').scriptlets).toEqual([]);
+  });
+
+  it('serializes ruleset.v1.json compactly', () => {
+    expect(json).toBe(JSON.stringify(ruleset));
+    expect(json).not.toContain('\n');
+    expect(json.startsWith('{"version":1,')).toBe(true);
+  });
+
+  it('emits minimal, duplicate-free lists', () => {
+    const blocked = new Set(ruleset.blockedDomains);
+    const exceptions = new Set(ruleset.exceptionDomains);
+    // Covered: a parent is in the same list and no entry of the other list sits in between.
+    const covered = (d: string, own: ReadonlySet<string>, opposing: ReadonlySet<string>): boolean => {
+      for (let dot = d.indexOf('.'); dot !== -1; dot = d.indexOf('.', dot + 1)) {
+        const parent = d.slice(dot + 1);
+        if (opposing.has(parent)) return false;
+        if (own.has(parent)) return true;
+      }
+      return false;
+    };
+    expect(ruleset.blockedDomains.filter((d) => covered(d, blocked, exceptions))).toEqual([]);
+    expect(ruleset.exceptionDomains.filter((d) => covered(d, exceptions, blocked))).toEqual([]);
+    expect(blocked.size).toBe(ruleset.blockedDomains.length);
+    expect(new Set(ruleset.cosmeticGlobal).size).toBe(ruleset.cosmeticGlobal.length);
+    for (const [k, e] of Object.entries(ruleset.cosmeticByDomain)) {
+      expect(new Set(e.hide).size, k).toBe(e.hide.length);
+      expect(new Set(e.unhide).size, k).toBe(e.unhide.length);
+      expect(e.hide.length + e.unhide.length, k).toBeGreaterThan(0);
+    }
+    const keys = ruleset.urlRules.map((r) => JSON.stringify([r.isException, r.pattern, r.thirdParty, r.domains, r.excludedDomains, r.resourceTypes]));
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+
+  it('prunes subdomains covered by a parent, but keeps one an exception sits above', () => {
+    const lines = ['||ad.com^', '||sub.ad.com^', '||a.b.ad.com^', '@@||good.ad.com^', '||bad.good.ad.com^', '||x.bad.good.ad.com^', '||other.net^'];
+    const { ruleset: r, stats } = compileAndroid(lines.join('\n'), { ...configs, generatedAt: 'x' });
+    expect(r.blockedDomains).toEqual(['ad.com', 'bad.good.ad.com', 'other.net']);
+    expect(r.exceptionDomains).toEqual(['good.ad.com']);
+    expect(stats.redundantSubdomains).toBe(3);
+    expect(stats.redundantExceptionDomains).toBe(0);
+
+    // Same decisions as the unpruned lists for every host, under both matcher semantics.
+    const fullBlocked = new Set(['ad.com', 'sub.ad.com', 'a.b.ad.com', 'bad.good.ad.com', 'x.bad.good.ad.com', 'other.net']);
+    const fullExceptions = new Set(['good.ad.com']);
+    const hosts = probeHosts([...fullBlocked, ...fullExceptions], ['b.ad.com', 'y.good.ad.com', 'q.x.bad.good.ad.com', 'net', 'unrelated.org']);
+    for (const mode of ['any', 'nearest'] as const) {
+      for (const h of hosts) {
+        expect(domainDecision(h, new Set(r.blockedDomains), new Set(r.exceptionDomains), mode), `${mode} ${h}`).toBe(domainDecision(h, fullBlocked, fullExceptions, mode));
+      }
+    }
+    const m = createAndroidMatcher(r);
+    for (const h of hosts) {
+      expect(m.match({ url: `https://${h}/x.js`, sourceUrl: 'https://site.example/', type: 'script' }).blocked, h).toBe(domainDecision(h, fullBlocked, fullExceptions, 'any'));
+    }
+  });
+
+  it('prunes exception subdomains the same way', () => {
+    const lines = ['@@||cdn.site.com^', '@@||img.cdn.site.com^', '||site.com^', '@@||api.site.com^', '||ads.api.site.com^', '@@||x.ads.api.site.com^'];
+    const { ruleset: r, stats } = compileAndroid(lines.join('\n'), { ...configs, generatedAt: 'x' });
+    expect(r.exceptionDomains).toEqual(['api.site.com', 'cdn.site.com', 'x.ads.api.site.com']);
+    expect(r.blockedDomains).toEqual(['ads.api.site.com', 'site.com']);
+    expect(stats.redundantExceptionDomains).toBe(1);
+    expect(stats.redundantSubdomains).toBe(0);
+    const fullBlocked = new Set(['site.com', 'ads.api.site.com']);
+    const fullExceptions = new Set(['cdn.site.com', 'img.cdn.site.com', 'api.site.com', 'x.ads.api.site.com']);
+    for (const mode of ['any', 'nearest'] as const) {
+      for (const h of probeHosts([...fullBlocked, ...fullExceptions], ['www.site.com', 'y.img.cdn.site.com'])) {
+        expect(domainDecision(h, new Set(r.blockedDomains), new Set(r.exceptionDomains), mode), `${mode} ${h}`).toBe(domainDecision(h, fullBlocked, fullExceptions, mode));
+      }
+    }
+    expect(pruneRedundantSubdomains(['a.b.c', 'b.c', 'x.y'], new Set())).toEqual({ kept: ['b.c', 'x.y'], removed: 1 });
+    expect(pruneRedundantSubdomains(['bad.good.ad.com', 'ad.com'], new Set(['good.ad.com']))).toEqual({ kept: ['bad.good.ad.com', 'ad.com'], removed: 0 });
+    expect(pruneRedundantSubdomains(['ad.com', 'ad.com', 'x.ad.com'], new Set(['x.ad.com']))).toEqual({ kept: ['ad.com', 'x.ad.com'], removed: 0 });
+  });
+
+  it('keeps the coverage of high-priority entries under a blockedDomains cap', () => {
+    const text = ['||x.parent.test^', '||one.test^', '||two.test^', '||parent.test^'].join('\n');
+    const { ruleset: r, stats } = compileAndroid(text, { ...configs, generatedAt: 'x', limits: { maxBlockedDomains: 2 } });
+    // parent.test inherits the priority of x.parent.test (listed first), so the cap drops two.test instead.
+    expect(r.blockedDomains).toEqual(['one.test', 'parent.test']);
+    expect(stats.redundantSubdomains).toBe(1);
+    expect(stats.truncated.blockedDomains).toBe(1);
+    expect(createAndroidMatcher(r).match({ url: 'https://x.parent.test/a.js', type: 'script' }).blocked).toBe(true);
+  });
+
+  it('buckets url rules under their rarest specific token', () => {
+    expect([...GENERIC_TOKENS]).toEqual(expect.arrayContaining(['http', 'https', 'www', 'com', 'net', 'org', 'php', 'html', 'js', 'css', 'cdn', 'api', 'static', 'assets', 'images', 'img']));
+    expect(tokenCandidates('/sidebar/ad_unit_')).toEqual([
+      { token: 'sidebar', strict: true },
+      { token: 'unit', strict: false },
+    ]);
+    expect(tokenCandidates('ads*banner')).toEqual([]);
+    expect(computeToken('/banner/ads/')).toBe('banner'); // no frequencies: the longest
+    expect(computeToken('/banner/ads/', new Map([['banner', 40], ['ads', 2]]))).toBe('ads');
+    expect(computeToken('|https://www.tracker.com/')).toBe('tracker');
+    expect(computeToken('/static/')).toBe('static'); // generic, but better than the wildcard bucket
+
+    // `/x/*`, not `/x/`: a filter written between slashes is a regular expression.
+    const lines = ['/banner/ads/*', '/banner/promo1/*', '/banner/sponsor/*', '/banner/topbar/*', '|https://www.tracker.com/', '/static/*', '/sidebar/ad_unit_', '/sidebar/widgets/*', '/get_midroll_'];
+    const { ruleset: r } = compileAndroid(lines.join('\n'), { ...configs, generatedAt: 'x' });
+    const tokenOf = (pattern: string) => r.urlRules.find((x) => x.pattern === pattern)?.token;
+    expect(tokenOf('/banner/ads/')).toBe('ads');
+    expect(tokenOf('/banner/promo1/')).toBe('promo1');
+    expect(tokenOf('/banner/sponsor/')).toBe('sponsor');
+    expect(tokenOf('/banner/topbar/')).toBe('topbar');
+    expect(tokenOf('|https://www.tracker.com/')).toBe('tracker');
+    expect(tokenOf('/static/')).toBe('static');
+    expect(tokenOf('/sidebar/ad_unit_')).toBe('sidebar'); // "unit" is glued to "_", a token character for the Kotlin tokenizer
+    expect(tokenOf('/sidebar/widgets/')).toBe('widgets');
+    expect(tokenOf('/get_midroll_')).toBe('midroll');
+    expect(r.urlRules.some((x) => x.token === 'banner')).toBe(false);
+
+    // Every rule is still reached through its bucket.
+    const m = createAndroidMatcher(r);
+    const urls = [
+      'https://x.example/banner/ads/1.gif',
+      'https://x.example/banner/promo1/',
+      'https://x.example/banner/sponsor/a',
+      'https://x.example/banner/topbar/a',
+      'https://www.tracker.com/p.gif',
+      'https://x.example/static/app.js',
+      'https://x.example/sidebar/ad_unit_1',
+      'https://x.example/sidebar/widgets/a',
+      'https://x.example/get_midroll_ad',
+    ];
+    for (const url of urls) expect(m.match({ url, sourceUrl: 'https://site.example/', type: 'image' }).blocked, url).toBe(true);
+    expect(m.match({ url: 'https://x.example/banner/other/', sourceUrl: 'https://site.example/', type: 'image' }).blocked).toBe(false);
+  });
+
+  it('drops url block rules that a domain block already decides', () => {
+    const lines = ['||doubleclick.net^', '||static.doubleclick.net/instream/', '||doubleclick.net^$script', '||other.example/ads/', '||cdn.site.com^', '@@||ok.cdn.site.com^', '||ok.cdn.site.com/ads/', '||x.cdn.site.com/ads/'];
+    const { ruleset: r, stats } = compileAndroid(lines.join('\n'), { ...configs, generatedAt: 'x' });
+    const patterns = r.urlRules.map((x) => x.pattern);
+    expect(patterns).not.toContain('||static.doubleclick.net/instream/');
+    expect(patterns).not.toContain('||x.cdn.site.com/ads/');
+    // Kept: not under a blocked domain; an exception at the anchor; `^`-anchored (the separator can also match userinfo).
+    expect(patterns).toEqual(expect.arrayContaining(['||other.example/ads/', '||ok.cdn.site.com/ads/', '||doubleclick.net^']));
+    expect(stats.redundantUrlRules).toBe(2);
+    const m = createAndroidMatcher(r);
+    expect(m.match({ url: 'https://static.doubleclick.net/instream/ad.xml', type: 'xmlhttprequest' }).blocked).toBe(true);
+    expect(m.match({ url: 'https://x.cdn.site.com/ads/a.js', type: 'script' }).blocked).toBe(true);
+    expect(m.match({ url: 'https://ok.cdn.site.com/ads/a.js', type: 'script' }).blocked).toBe(false);
+  });
+
+  it('drops no-op cosmetic entries without changing what any host gets', () => {
+    const lines = ['example.com##.ad', 'sub.example.com##.ad', 'sub.example.com##.sub-only', 'example.com#@#.never-hidden', 'other.com#@#.ad', 'example.*##.ent', 'a.example.*##.ent', '##.global', 'site.org#@#.global'];
+    const { ruleset: r, stats } = compileAndroid(lines.join('\n'), { ...configs, generatedAt: 'x' });
+    expect(r.cosmeticByDomain).toEqual({
+      'example.*': { hide: ['.ent'], unhide: [] },
+      'example.com': { hide: ['.ad'], unhide: [] },
+      'other.com': { hide: [], unhide: ['.ad'] },
+      'site.org': { hide: [], unhide: ['.global'] },
+      'sub.example.com': { hide: ['.sub-only'], unhide: [] },
+    });
+    expect(stats.redundantCosmetics).toBe(3);
+    const full: AndroidRulesetV1 = {
+      ...r,
+      cosmeticByDomain: {
+        'example.com': { hide: ['.ad'], unhide: ['.never-hidden'] },
+        'sub.example.com': { hide: ['.ad', '.sub-only'], unhide: [] },
+        'other.com': { hide: [], unhide: ['.ad'] },
+        'example.*': { hide: ['.ent'], unhide: [] },
+        'a.example.*': { hide: ['.ent'], unhide: [] },
+        'site.org': { hide: [], unhide: ['.global'] },
+      },
+    };
+    const sorted = (a: string[]) => [...a].sort();
+    for (const host of ['example.com', 'sub.example.com', 'x.sub.example.com', 'other.com', 'a.example.com', 'a.example.co.uk', 'b.example.net', 'site.org', 'unrelated.net']) {
+      for (const includeGlobal of [true, false]) {
+        expect(sorted(getAndroidCosmetics(r, host, { includeGlobal }).hide), `${host} ${includeGlobal}`).toEqual(sorted(getAndroidCosmetics(full, host, { includeGlobal }).hide));
+      }
+    }
+  });
+
+  it('rejects selectors that would invalidate a joined CSS rule', () => {
+    for (const bad of ['.a[title="x"', '.a:not(.b', '.a]', '.a, , .b', ',.a', '.a,', '.a\\', 'div:matches(.x)', '.a { color: red }']) {
+      expect(isSupportedSelector(bad), bad).toBe(false);
+    }
+    for (const good of ['a[title="("]', '.a, .b', 'div:has(> .ad)', '.x\\:y', "a[href*=')']", 'div:is(.a, .b)', '#ad-slot']) {
+      expect(isSupportedSelector(good), good).toBe(true);
+    }
   });
 });
 
@@ -445,9 +796,13 @@ describe('bundle (seed, no sync)', () => {
     expect(manifest.files['ruleset.v1.json']?.bytes).toBeGreaterThan(0);
     const onDisk = JSON.parse(fs.readFileSync(path.join(outDir, 'manifest.json'), 'utf8'));
     expect(onDisk).toEqual(manifest);
-    const rs = JSON.parse(fs.readFileSync(path.join(outDir, 'ruleset.v1.json'), 'utf8')) as AndroidRulesetV1;
+    const raw = fs.readFileSync(path.join(outDir, 'ruleset.v1.json'), 'utf8');
+    const rs = JSON.parse(raw) as AndroidRulesetV1;
     expect(rs.version).toBe(1);
     expect(rs.degraded).toBe(true);
+    // Compact: no indentation or newlines.
+    expect(raw).toBe(JSON.stringify(rs));
+    expect(manifest.files['ruleset.v1.json']?.bytes).toBe(Buffer.byteLength(raw));
   });
 });
 
@@ -558,5 +913,260 @@ describe('injectables', () => {
     expect(yt.playabilityStatus).toEqual({ status: 'OK' });
     const other = run('example.com');
     expect(other.adPlacements).toBeDefined();
+  });
+
+  it('nyx-yt-defuser scans the DOM at a bounded rate and releases a detached player', () => {
+    const src = fs.readFileSync(path.join(INJECTABLES_DIR, 'nyx-yt-defuser.js'), 'utf8');
+    let clock = 10_000;
+    const timers: Array<{ fn: () => void; delay: number }> = [];
+    const pendingDelays = () => timers.map((t) => t.delay);
+    const runTimers = () => {
+      for (const t of timers.splice(0)) t.fn();
+    };
+    const observers: FakeObserver[] = [];
+    class FakeObserver {
+      observed: unknown[] = [];
+      disconnects = 0;
+      constructor(public cb: () => void) {
+        observers.push(this);
+      }
+      observe(target: unknown) {
+        this.observed.push(target);
+      }
+      disconnect() {
+        this.disconnects++;
+        this.observed = [];
+      }
+    }
+    type FakePlayer = { isConnected: boolean; classList: { contains: () => boolean }; querySelector: () => null };
+    let player: FakePlayer | null = null;
+    const enforcement: Array<{ closest: () => { remove: () => void } }> = [];
+    const root = {};
+    const document = {
+      documentElement: root,
+      getElementById: (id: string) => (id === 'movie_player' ? player : null),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      getElementsByTagName: (tag: string) => (tag === 'ytd-enforcement-message-view-model' ? enforcement : []),
+    };
+    const window: Record<string, unknown> = { location: { hostname: 'www.youtube.com' } };
+    vm.runInContext(
+      src,
+      vm.createContext({
+        window,
+        document,
+        location: window.location,
+        JSON: { parse: JSON.parse, stringify: JSON.stringify },
+        Object,
+        Array,
+        String,
+        WeakMap,
+        Date: { now: () => clock },
+        setTimeout: (fn: () => void, delay: number) => timers.push({ fn, delay }),
+        setInterval: () => 1,
+        clearInterval: () => undefined,
+        MutationObserver: FakeObserver,
+      }),
+    );
+    const doc = observers[0]!;
+    expect(pendingDelays()).toEqual([50]); // first scan shortly after start
+    runTimers();
+    expect(doc.observed).toEqual([root]);
+
+    // A burst of mutations: recording stops at the first one and one scan is scheduled, >= 250 ms after the last.
+    clock += 10;
+    for (let i = 0; i < 20; i++) doc.cb();
+    expect(doc.observed).toEqual([]);
+    expect(pendingDelays()).toEqual([240]);
+    clock += 240;
+    runTimers();
+    expect(doc.observed).toEqual([root]); // recording resumes with the scan
+
+    // A player appears: watched for `ad-showing`. It leaves the DOM: unwatched and released.
+    player = { isConnected: true, classList: { contains: () => false }, querySelector: () => null };
+    clock += 1000;
+    doc.cb();
+    expect(pendingDelays()).toEqual([50]);
+    runTimers();
+    const playerObserver = observers[1]!;
+    expect(playerObserver.observed).toEqual([player]);
+    player.isConnected = false;
+    player = null;
+    clock += 1000;
+    doc.cb();
+    runTimers();
+    expect(playerObserver.disconnects).toBe(1);
+    expect(playerObserver.observed).toEqual([]);
+
+    // The enforcement dialog is removed by the next scan.
+    let removed = 0;
+    enforcement.push({ closest: () => ({ remove: () => removed++ }) });
+    clock += 1000;
+    doc.cb();
+    runTimers();
+    expect(removed).toBe(1);
+
+    // A clock jumping backwards never postpones a scan beyond the minimum interval.
+    clock -= 3_600_000;
+    doc.cb();
+    expect(pendingDelays()).toEqual([250]);
+  });
+
+  it('nyx-media-bridge holds a detached, idle element only weakly, unless the shell paused it', () => {
+    const src = fs.readFileSync(path.join(INJECTABLES_DIR, 'nyx-media-bridge.js'), 'utf8');
+    const refs: Array<{ target: unknown }> = [];
+    class FakeWeakRef<T> {
+      target: T | undefined;
+      constructor(target: T) {
+        this.target = target;
+        refs.push(this);
+      }
+      deref(): T | undefined {
+        return this.target;
+      }
+    }
+    const collectGarbage = () => {
+      for (const r of refs) r.target = undefined;
+    };
+    interface FakeMedia {
+      tagName: string;
+      isConnected: boolean;
+      paused: boolean;
+      play(): Promise<void>;
+      pause(): void;
+    }
+    class HTMLMediaElement {}
+    Object.assign(HTMLMediaElement.prototype, {
+      play(this: FakeMedia) {
+        this.paused = false;
+        return Promise.resolve();
+      },
+    });
+    const media = (tagName: 'AUDIO' | 'VIDEO', isConnected: boolean): FakeMedia =>
+      Object.assign(Object.create(HTMLMediaElement.prototype) as FakeMedia, {
+        tagName,
+        isConnected,
+        paused: true,
+        ended: false,
+        readyState: 4,
+        currentSrc: 'https://cdn.example/a.mp3',
+        duration: 100,
+        currentTime: 0,
+        playbackRate: 1,
+        muted: false,
+        volume: 1,
+        pause(this: FakeMedia) {
+          this.paused = true;
+        },
+        addEventListener: () => undefined,
+        getRootNode: () => ({}),
+      });
+    const window: Record<string, unknown> = {
+      location: { href: 'https://music.example/', hostname: 'music.example' },
+      HTMLMediaElement,
+      __nyxMediaReporter: () => undefined,
+      addEventListener: () => undefined,
+    };
+    window.top = window;
+    const document = { title: 'Song', addEventListener: () => undefined, querySelectorAll: () => [] };
+    vm.runInContext(src, vm.createContext({ window, document, navigator: {}, location: window.location, WeakSet, WeakRef: FakeWeakRef, Object, JSON, setTimeout: () => 0 }));
+    const snapshot = window.__nyxMediaSnapshot as () => { mediaKind: string | null; playbackState: string };
+    const control = window.__nyxMediaControl as (cmd: unknown) => boolean;
+
+    // Detached `new Audio()` playing in the background: held.
+    const audio = media('AUDIO', false);
+    void audio.play();
+    collectGarbage();
+    expect(snapshot()).toMatchObject({ mediaKind: 'audio', playbackState: 'playing' });
+
+    // Paused from the notification: still held (even across a GC) so it can be resumed.
+    expect(control('pause')).toBe(true);
+    expect(snapshot()).toMatchObject({ mediaKind: 'audio', playbackState: 'paused' });
+    collectGarbage();
+    expect(snapshot()).toMatchObject({ mediaKind: 'audio', playbackState: 'paused' });
+    expect(control('play')).toBe(true);
+    expect(audio.paused).toBe(false);
+
+    // A detached element the page paused itself: reachable while the page keeps it, released once collected.
+    const clip = media('VIDEO', false);
+    void clip.play();
+    clip.paused = true;
+    expect(snapshot()).toMatchObject({ mediaKind: 'video', playbackState: 'paused' });
+    collectGarbage();
+    expect(snapshot()).toMatchObject({ mediaKind: null, playbackState: 'none' });
+
+    // An element in the document stays held while paused.
+    const inPage = media('VIDEO', true);
+    void inPage.play();
+    inPage.paused = true;
+    snapshot();
+    collectGarbage();
+    expect(snapshot()).toMatchObject({ mediaKind: 'video', playbackState: 'paused' });
+  });
+
+  it('nyx-cosmetic-android applies shell CSS once and repairs rules an unsupported selector would drop', () => {
+    const src = fs.readFileSync(path.join(INJECTABLES_DIR, 'nyx-cosmetic-android.js'), 'utf8');
+    const prelude = (rule: string) => rule.slice(0, rule.indexOf('{'));
+    let parses = 0;
+    // A CSS engine without :has(): a rule whose selector list contains it is dropped as a whole.
+    class FakeSheet {
+      rules: string[] = [];
+      get cssRules() {
+        return this.rules;
+      }
+      replaceSync(text: string) {
+        parses++;
+        this.rules = text
+          .split('}')
+          .filter((r) => r.includes('{'))
+          .map((r) => `${r.trimStart()}}`)
+          .filter((r) => !prelude(r).includes(':has('));
+      }
+      insertRule(rule: string, index: number) {
+        if (prelude(rule).includes(':has(')) throw new SyntaxError('unsupported selector');
+        this.rules.splice(index, 0, rule);
+        return index;
+      }
+      deleteRule(index: number) {
+        this.rules.splice(index, 1);
+      }
+    }
+    class Document {}
+    Object.defineProperty(Document.prototype, 'adoptedStyleSheets', { configurable: true, writable: true, value: [] });
+    let shellStyleRemoved = 0;
+    const shellStyle = { tagName: 'STYLE', remove: () => shellStyleRemoved++ };
+    const document = Object.assign(new Document(), {
+      adoptedStyleSheets: [] as FakeSheet[],
+      addEventListener: () => undefined,
+      getElementById: (id: string) => (id === 'nyx-cosmetic-style' ? shellStyle : null),
+    });
+    const window: Record<string, unknown> = { addEventListener: () => undefined };
+    vm.runInContext(src, vm.createContext({ window, document, Document, CSSStyleSheet: FakeSheet, Object, Array, JSON, String }));
+    const applyCss = window.__nyxApplyCosmeticCss as (css: string) => boolean;
+    const apply = window.__nyxApplyCosmetics as (payload: unknown) => boolean;
+
+    // The shell joins every selector into one rule: the :has() selector would take .a and .d down with it.
+    const css = '.a, .b:has(.c), .d { display: none !important; }\n.e, .f { display: none !important; }';
+    expect(applyCss(css)).toBe(true);
+    expect(document.adoptedStyleSheets).toHaveLength(1);
+    const sheet = document.adoptedStyleSheets[0]!;
+    expect(sheet.rules).toEqual(['.a{ display: none !important; }', '.d{ display: none !important; }', '.e,\n.f{ display: none !important; }']);
+    expect(parses).toBe(2); // the CSS, then its repair
+    expect(shellStyleRemoved).toBe(1); // the <style> an earlier shell call inserted is dropped: one copy only
+
+    // The same CSS again (the shell applies on page start and finish): no re-parse; a dropped sheet is re-attached.
+    document.adoptedStyleSheets = [];
+    expect(applyCss(css)).toBe(true);
+    expect(parses).toBe(2);
+    expect(document.adoptedStyleSheets).toEqual([sheet]);
+
+    // CSS that parses completely costs a single parse.
+    expect(applyCss('.x, .y { display: none !important; }')).toBe(true);
+    expect(parses).toBe(3);
+    expect(sheet.rules).toEqual(['.x, .y { display: none !important; }']);
+
+    // The selector-list payload still validates per selector.
+    expect(apply({ hide: ['.p', '.q:has(.r)', '.p'], unhide: [] })).toBe(true);
+    expect(sheet.rules).toEqual(['.p{display:none!important}']);
   });
 });

@@ -149,6 +149,53 @@ object DomainUtils {
         return matches
     }
 
+    /** `www.google.co.uk` -> `www.google` (host without its public suffix), or null. */
+    fun hostWithoutPublicSuffix(host: String): String? {
+        val h = normalizeHost(host)
+        if (h.isEmpty() || isIpAddress(h)) return null
+        val reg = getRegistrableDomain(h)
+        val firstDot = reg.indexOf('.')
+        if (firstDot <= 0) return null
+        val suffixLen = reg.length - firstDot - 1
+        val stripped = h.substring(0, h.length - suffixLen - 1)
+        return stripped.ifEmpty { null }
+    }
+
+    /** True when `host` equals `domain` or is a subdomain of it. */
+    fun isSameOrSubdomain(host: String, domain: String): Boolean =
+        host == domain || (host.length > domain.length && host.endsWith(domain) && host[host.length - domain.length - 1] == '.')
+
+    /**
+     * Match a source host against an ABP domain entry: `example.com` (host or
+     * subdomain) or entity `example.*` (any public suffix). Mirrors adblock-core.
+     */
+    fun hostMatchesDomainEntry(host: String, entry: String): Boolean {
+        if (entry.endsWith(".*")) {
+            val stripped = hostWithoutPublicSuffix(host) ?: return false
+            return isSameOrSubdomain(stripped, entry.substring(0, entry.length - 2))
+        }
+        return isSameOrSubdomain(host, entry)
+    }
+
+    /** Keys of `cosmeticByDomain` that apply to `host` (hostnames and `entity.*`). */
+    fun cosmeticKeysForHost(host: String): List<String> {
+        val keys = ArrayList<String>(8)
+        var h = host
+        while (true) {
+            keys.add(h)
+            val dot = h.indexOf('.')
+            if (dot == -1) break
+            h = h.substring(dot + 1)
+        }
+        var s = hostWithoutPublicSuffix(host)
+        while (s != null) {
+            keys.add("$s.*")
+            val dot = s.indexOf('.')
+            s = if (dot == -1) null else s.substring(dot + 1)
+        }
+        return keys
+    }
+
     fun isIpAddress(host: String): Boolean {
         val h = normalizeHost(host)
         if (h.isEmpty()) return false

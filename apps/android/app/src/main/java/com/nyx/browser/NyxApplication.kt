@@ -1,6 +1,8 @@
 package com.nyx.browser
 
 import android.app.Application
+import android.content.ComponentCallbacks2
+import android.util.Log
 import com.nyx.browser.adblock.AdBlockEngine
 import com.nyx.browser.adblock.AndroidRulesetV1
 import com.nyx.browser.adblock.HttpsFirstController
@@ -10,6 +12,10 @@ import com.nyx.browser.adblock.ShieldsStore
 import com.nyx.browser.adblock.UrlCleaner
 import com.nyx.browser.browser.InjectableScripts
 import com.nyx.browser.browser.NyxServiceWorkerClient
+import com.nyx.browser.passwords.KeystoreCipher
+import com.nyx.browser.passwords.PasswordStore
+import com.nyx.browser.passwords.SharedPrefsStorage
+import com.nyx.browser.ui.BrowserPrefs
 import com.nyx.browser.ui.TabManager
 
 class NyxApplication : Application() {
@@ -26,16 +32,37 @@ class NyxApplication : Application() {
         private set
     lateinit var tabManager: TabManager
         private set
+    lateinit var browserPrefs: BrowserPrefs
+        private set
+    lateinit var passwordStore: PasswordStore
+        private set
 
     override fun onCreate() {
         super.onCreate()
 
-        val ruleset = loadBundledRuleset()
-        adBlockEngine = AdBlockEngine(ruleset)
+        // The bundled ruleset is large (~300k domains), so it is decoded off the main
+        // thread. Network requests made before it is ready wait briefly for it
+        // (AdBlockEngine.awaitReady) instead of slipping through unfiltered.
+        adBlockEngine = AdBlockEngine(initialRuleset = null)
         shieldsStore = ShieldsStore(SharedPrefsShieldsPersistence(this))
-        urlCleaner = UrlCleaner(ruleset.urlCleaner)
-        httpsFirstController = HttpsFirstController(ruleset.httpsFirst)
+        urlCleaner = UrlCleaner()
+        httpsFirstController = HttpsFirstController()
+        Thread({
+            try {
+                val loaded = loadBundledRuleset()
+                urlCleaner.update(loaded.effectiveUrlCleaner)
+                httpsFirstController.update(loaded.httpsFirst)
+                adBlockEngine.updateRuleset(loaded)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to load bundled adblock ruleset", t)
+            } finally {
+                adBlockEngine.markReady()
+            }
+        }, "nyx-ruleset-loader").apply { priority = Thread.NORM_PRIORITY + 1 }.start()
         injectableScripts = InjectableScripts(this)
+        browserPrefs = BrowserPrefs(this)
+        passwordStore = PasswordStore(SharedPrefsStorage(this), KeystoreCipher())
+        TabManager.searchEngine = browserPrefs.searchEngine
 
         tabManager = TabManager(
             appContext = this,
@@ -43,7 +70,9 @@ class NyxApplication : Application() {
             shieldsStore = shieldsStore,
             urlCleaner = urlCleaner,
             httpsFirstController = httpsFirstController,
-            injectableScripts = injectableScripts
+            injectableScripts = injectableScripts,
+            browserPrefs = browserPrefs,
+            passwordStore = passwordStore
         )
 
         val swClient = NyxServiceWorkerClient(
@@ -55,13 +84,31 @@ class NyxApplication : Application() {
         NyxServiceWorkerClient.installIfSupported(swClient)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::tabManager.isInitialized) {
+            tabManager.trimMemory(level)
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (::tabManager.isInitialized) {
+            tabManager.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+        }
+    }
+
     private fun loadBundledRuleset(): AndroidRulesetV1 {
         return try {
-            assets.open("adblock/ruleset.v1.json")
-                .bufferedReader(Charsets.UTF_8)
-                .use { RulesetJson.decode(it.readText()) }
-        } catch (_: Exception) {
+            // Stream-decode: avoids materialising the whole ~14 MB file as one String.
+            assets.open("adblock/ruleset.v1.json").buffered(64 * 1024).use { RulesetJson.decodeStream(it) }
+        } catch (e: Exception) {
+            Log.e(TAG, "Bundled adblock ruleset could not be decoded", e)
             AndroidRulesetV1()
         }
+    }
+
+    companion object {
+        private const val TAG = "NyxApplication"
     }
 }

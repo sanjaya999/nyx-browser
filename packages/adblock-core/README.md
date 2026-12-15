@@ -52,11 +52,20 @@ When they exist, it also copies:
 ### Android (WebView)
 
 - Load `assets/adblock/seed-domains.txt` immediately at startup, then `ruleset.v1.json` off the main thread. Port `src/match-android.ts` exactly:
-  - Tokenize the lower-cased URL into `[a-z0-9]{3,}` runs. Look up the rules indexed under each run, plus the `""` bucket.
+  - Tokenize the lower-cased URL into `[a-z0-9]{3,}` runs. `_` is a separator, not a token character. Look up the rules indexed under each run, plus the `""` bucket.
   - Block when the host or a parent is in `blockedDomains`, or a block rule matches.
-  - Then allow when the host is in `exceptionDomains` or an exception rule matches.
+  - Then allow when the host or a parent is in `exceptionDomains`, or an exception rule matches.
   - An empty `resourceTypes` means every type except `document`.
-- Cosmetics: compute hide selectors with `getAndroidCosmetics()` semantics (global + host + parents + `name.*` entities, minus unhide). Then inject `window.__nyxCosmeticPayload = {hide:[...]}` followed by `nyx-cosmetic-android.js`.
+- Cosmetics: compute hide selectors with `getAndroidCosmetics()` semantics (global + host + parents + `name.*` entities, minus unhide). Then inject `window.__nyxCosmeticPayload = {hide:[...]}` followed by `nyx-cosmetic-android.js`. Alternatively, pass ready-made CSS to `window.__nyxApplyCosmeticCss(css)`: it applies the CSS through an adopted stylesheet, which also works under a strict `style-src` CSP where an inline `<style>` is blocked. It rebuilds any rule that an unsupported selector would drop entirely (for example `:has()` before Chromium 105), and treats re-applying identical CSS as a no-op.
 - Media: expose `nyxMedia` via `WebViewCompat.addWebMessageListener`, which receives a JSON `MediaState` string. Drive controls with `evaluateJavascript("__nyxMediaControl({action:'pause'})")`. Do not call `WebView.onPause()` / `pauseTimers()` while media is playing.
 - `ruleset.degraded == true` means seed-only coverage. Surface it in the shield UI.
 - Run the shared vectors in `test/vectors/*.json` (copied to `app/src/test/resources/vectors/` by the sync script) in JVM unit tests. `adblock-match.json` is defined against the **seed** build.
+
+### `ruleset.v1.json` layout
+
+The ruleset is compact JSON (no whitespace) and minimal. Matchers must not rely on redundant entries:
+
+- `blockedDomains` / `exceptionDomains` omit a subdomain when a parent in the same list already covers it. The subdomain stays when an entry of the other list sits on it or between the two (`||ad.com^` + `@@||good.ad.com^` keeps `||bad.good.ad.com^`). So always check the host **and every parent**. Under `maxBlockedDomains`, a kept parent takes the priority of the highest-priority subdomain it covers, so the cap never drops coverage that an earlier entry provided.
+- A `||host/…` block rule is dropped when `host` is already domain-blocked and no exception domain applies. Every matcher checks `blockedDomains` first.
+- `cosmeticByDomain` drops a hide selector that a parent key (or `name.*` parent entity) already hides, and an unhide selector that nothing hides. It omits keys left empty.
+- `AndroidUrlRule.token` is the rule's least crowded safe token. It is a `[a-z0-9]{3,}` run that every matching URL contains as a whole token. The compiler prefers runs that are not glued to `_`, then runs that are not ubiquitous (`http`, `www`, `com`, `js`, `static`, …), then the rarest run across the ruleset, then the longest. Use it as given. `""` means the rule has no safe token and belongs in the always-scanned bucket.

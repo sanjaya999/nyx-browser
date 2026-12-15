@@ -1,4 +1,4 @@
-import { normalizeHost } from './host-utils';
+import { httpSchemeOf, normalizeHost } from './host-utils';
 import type { HttpsFirstConfig } from './types';
 
 export type HttpsUpgradeReason =
@@ -134,6 +134,62 @@ export function matchesNeverUpgrade(host: string, patterns: readonly string[]): 
   return false;
 }
 
+interface CompiledNeverUpgrade {
+  exact: Set<string>;
+  /** `*.suffix` entries: match `suffix` itself or any subdomain of it. */
+  suffixes: Set<string>;
+}
+
+/** Keyed by the `neverUpgrade` array. Rule configs are immutable once loaded (as in url-clean). */
+const neverUpgradeCache = new WeakMap<readonly string[], CompiledNeverUpgrade>();
+
+/** Same result as `matchesNeverUpgrade(host, patterns)`, in O(labels) with the patterns compiled once. */
+function matchesNeverUpgradeCompiled(host: string, patterns: readonly string[]): boolean {
+  let c = neverUpgradeCache.get(patterns);
+  if (!c) {
+    c = { exact: new Set(), suffixes: new Set() };
+    for (const raw of patterns) {
+      const p = raw.toLowerCase();
+      if (p.startsWith('*.')) c.suffixes.add(p.slice(2));
+      else c.exact.add(p);
+    }
+    neverUpgradeCache.set(patterns, c);
+  }
+  if (c.exact.has(host)) return true;
+  if (c.suffixes.size === 0) return false;
+  if (c.suffixes.has(host)) return true;
+  for (let dot = host.indexOf('.'); dot !== -1; dot = host.indexOf('.', dot + 1)) {
+    if (c.suffixes.has(host.slice(dot + 1))) return true;
+  }
+  return false;
+}
+
+function isFallbackHost(host: string, fallbackHosts: Iterable<string>): boolean {
+  if (fallbackHosts instanceof Set && fallbackHosts.has(host)) return true; // common exact hit, O(1)
+  for (const f of fallbackHosts) {
+    if (normalizeHost(f) === host) return true;
+  }
+  return false;
+}
+
+/**
+ * True when `rawUrl` can never be upgraded because the URL parser would not
+ * give it the `http:` scheme. A string scan with no URL parsing or allocation.
+ */
+function cannotUpgrade(rawUrl: string): boolean {
+  return typeof rawUrl === 'string' && httpSchemeOf(rawUrl) !== 'http';
+}
+
+function canParseUrl(rawUrl: string): boolean {
+  if (typeof URL.canParse === 'function') return URL.canParse(rawUrl);
+  try {
+    new URL(rawUrl);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /* --------------------------------- public --------------------------------- */
 
 export function decideHttpsUpgrade(
@@ -142,6 +198,8 @@ export function decideHttpsUpgrade(
   fallbackHosts?: Iterable<string> | null,
 ): HttpsUpgradeDecision {
   const no = (reason: HttpsUpgradeReason): HttpsUpgradeDecision => ({ upgrade: false, url: rawUrl, reason });
+  // Fast path: https:, data:, about:, ... (most navigations) skip building a URL object.
+  if (cannotUpgrade(rawUrl)) return no(canParseUrl(rawUrl) ? 'not-http' : 'invalid-url');
   let u: URL;
   try {
     u = new URL(rawUrl);
@@ -161,14 +219,10 @@ export function decideHttpsUpgrade(
     if (isIpInRanges(host, config.neverUpgradeIpRanges)) return no('private-ip');
   } else {
     if (!host.includes('.')) return no('single-label-host');
-    if (matchesNeverUpgrade(host, config.neverUpgrade)) return no('never-upgrade-host');
+    if (matchesNeverUpgradeCompiled(host, config.neverUpgrade)) return no('never-upgrade-host');
   }
 
-  if (fallbackHosts) {
-    for (const f of fallbackHosts) {
-      if (normalizeHost(f) === host) return no('fallback-host');
-    }
-  }
+  if (fallbackHosts && isFallbackHost(host, fallbackHosts)) return no('fallback-host');
 
   u.protocol = 'https:';
   return { upgrade: true, url: u.href, reason: 'upgrade' };
@@ -178,17 +232,20 @@ export function decideHttpsUpgrade(
  * HTTPS-First: should this navigation be attempted over https first?
  * `fallbackHosts` are hosts that previously failed over https (see
  * `HttpsFirstConfig.fallbackErrors`) and must stay on http.
+ * Anything that is not `http:` returns false without parsing.
  */
 export function shouldUpgradeToHttps(
   rawUrl: string,
   config: HttpsFirstConfig,
   fallbackHosts?: Iterable<string> | null,
 ): boolean {
+  if (cannotUpgrade(rawUrl)) return false;
   return decideHttpsUpgrade(rawUrl, config, fallbackHosts).upgrade;
 }
 
 /** Returns the https:// URL to navigate to, or null when no upgrade should happen. */
 export function upgradeUrl(rawUrl: string, config: HttpsFirstConfig, fallbackHosts?: Iterable<string> | null): string | null {
+  if (cannotUpgrade(rawUrl)) return null;
   const d = decideHttpsUpgrade(rawUrl, config, fallbackHosts);
   return d.upgrade ? d.url : null;
 }

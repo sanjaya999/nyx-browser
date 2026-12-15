@@ -8,6 +8,9 @@
  *  2. SSAI fallback: while #movie_player has `.ad-showing`, clicks "Skip" or
  *     mutes + plays at 16x + seeks to the end, restoring rate/mute afterwards.
  *  3. Removes the anti-adblock enforcement dialog and resumes playback.
+ * DOM cost is bounded: the document observer stays disconnected between
+ * throttled scans (no MutationRecord churn on busy pages), and detached
+ * players / videos are released.
  * Plain ES2020 IIFE, no imports, no dynamic code evaluation or HTML-string sinks (Trusted-Types safe), idempotent.
  * Inject at document-start in the MAIN world of every frame.
  */
@@ -245,7 +248,6 @@
     }
   }
   trapGlobal('ytInitialPlayerResponse');
-  trapGlobal('ytInitialData');
   trapGlobal('playerResponse');
 
   // ---- SSAI fallback + enforcement dialog ----------------------------------------
@@ -258,10 +260,11 @@
     '.ytm-skip-ad-button',
     'button[id^="skip-button"]',
   ];
-  var saved = null; // { video, muted, rate }
+  var saved = null; // { video, muted, rate } while an ad is fast-forwarded
   var adTimer = 0;
   var player = null;
   var playerObserver = null;
+  var enforcementNodes = null; // live HTMLCollection, created on the first scan
 
   function findPlayer() {
     return document.getElementById('movie_player') || document.querySelector('.html5-video-player');
@@ -283,7 +286,7 @@
   }
 
   function handleAd() {
-    if (!player || !player.classList.contains('ad-showing')) {
+    if (!player || player.isConnected === false || !player.classList.contains('ad-showing')) {
       endAd();
       return;
     }
@@ -327,22 +330,21 @@
   }
 
   function removeEnforcement() {
-    var removed = false;
     try {
-      var models = document.querySelectorAll('ytd-enforcement-message-view-model');
+      // A live collection: checking it allocates nothing while no dialog exists (the common case).
+      if (!enforcementNodes) enforcementNodes = document.getElementsByTagName('ytd-enforcement-message-view-model');
+      if (!enforcementNodes.length) return;
+      var models = Array.prototype.slice.call(enforcementNodes);
       for (var i = 0; i < models.length; i++) {
         var dialog = models[i].closest('tp-yt-paper-dialog') || models[i];
         dialog.remove();
-        removed = true;
       }
-      if (removed) {
-        var backdrops = document.querySelectorAll('tp-yt-iron-overlay-backdrop');
-        for (var j = 0; j < backdrops.length; j++) backdrops[j].remove();
-        var v = document.querySelector('#movie_player video, .html5-video-player video');
-        if (v && v.paused) {
-          var p = v.play();
-          if (p && typeof p.catch === 'function') p.catch(function () {});
-        }
+      var backdrops = document.querySelectorAll('tp-yt-iron-overlay-backdrop');
+      for (var j = 0; j < backdrops.length; j++) backdrops[j].remove();
+      var v = document.querySelector('#movie_player video, .html5-video-player video');
+      if (v && v.paused) {
+        var p = v.play();
+        if (p && typeof p.catch === 'function') p.catch(function () {});
       }
     } catch (_e) {
       /* ignore */
@@ -358,31 +360,72 @@
     handleAd();
   }
 
-  var scheduled = false;
-  function onDomMutation() {
-    if (scheduled) return;
-    scheduled = true;
-    var run = function () {
-      scheduled = false;
+  /** The player left the DOM: stop watching it and drop every reference to it and its video. */
+  function detachPlayer() {
+    if (playerObserver) {
+      playerObserver.disconnect();
+      playerObserver = null;
+    }
+    player = null;
+    endAd();
+  }
+
+  // ---- throttled document scan ------------------------------------------------
+  var SCAN_DELAY = 50; // let a burst of mutations settle first
+  var SCAN_MIN_INTERVAL = 250; // at most ~4 scans per second on pages that mutate constantly
+  var OBSERVE_OPTIONS = { childList: true, subtree: true };
+  var now = Date.now; // captured: the page may replace Date.now later
+  var domObserver = null;
+  var scanTimer = 0;
+  var lastScan = 0;
+
+  /** Time until the next scan may run, within [SCAN_DELAY, SCAN_MIN_INTERVAL] (robust to clock jumps). */
+  function scanDelay() {
+    var wait = lastScan + SCAN_MIN_INTERVAL - now();
+    if (!(wait > SCAN_DELAY)) return SCAN_DELAY;
+    return wait > SCAN_MIN_INTERVAL ? SCAN_MIN_INTERVAL : wait;
+  }
+
+  function observeDocument() {
+    try {
+      var root = document.documentElement;
+      if (domObserver && root) domObserver.observe(root, OBSERVE_OPTIONS);
+    } catch (_e) {
+      /* ignore */
+    }
+  }
+
+  function scan() {
+    scanTimer = 0;
+    lastScan = now();
+    observeDocument(); // resume recording before reading the DOM, so no change is missed
+    try {
       var p = findPlayer();
       if (p) attachPlayer(p);
-      else if (player && !player.isConnected) player = null;
-      removeEnforcement();
-    };
+      else if (player && player.isConnected === false) detachPlayer();
+    } catch (_e) {
+      /* ignore */
+    }
+    removeEnforcement();
+  }
+
+  function onDomMutation() {
+    // The scan re-reads the live DOM, so the records themselves are never needed:
+    // stop recording until it runs (no MutationRecord allocation during bursts).
+    if (domObserver) domObserver.disconnect();
+    if (scanTimer) return;
     // setTimeout (not rAF): rAF never fires for background tabs, timers still do.
-    setTimeout(run, 50);
+    scanTimer = setTimeout(scan, scanDelay());
   }
 
   function startObserving() {
     try {
-      var root = document.documentElement;
-      if (!root) {
+      if (!document.documentElement) {
         setTimeout(startObserving, 10);
         return;
       }
-      var mo = new MutationObserver(onDomMutation);
-      mo.observe(root, { childList: true, subtree: true });
-      onDomMutation();
+      domObserver = new MutationObserver(onDomMutation);
+      onDomMutation(); // first scan; it starts observing the document
     } catch (_e) {
       /* ignore */
     }

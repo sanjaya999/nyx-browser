@@ -1,7 +1,7 @@
 {
   "name": "@nyx/desktop",
   "productName": "Nyx Browser",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Nyx Browser with site shields and background audio",
   "author": "Nyx Browser <maintainers@nyx.browser>",
   "homepage": "https://github.com/sanjaya999/nyx-browser",

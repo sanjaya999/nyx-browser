@@ -7,8 +7,13 @@ class HttpsFirstController(
     rules: HttpsFirstRules = HttpsFirstRules(),
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
-    private val neverUpgradeHosts: HashSet<String> =
+    @Volatile private var neverUpgradeHosts: HashSet<String> =
         rules.neverUpgrade.mapTo(HashSet()) { DomainUtils.normalizeHost(it) }
+
+    /** Swap in rules loaded after startup (the bundled ruleset loads off the main thread). */
+    fun update(rules: HttpsFirstRules) {
+        neverUpgradeHosts = rules.neverUpgrade.mapTo(HashSet()) { DomainUtils.normalizeHost(it) }
+    }
 
     /** Hosts that failed HTTPS or redirected back to HTTP during this session. */
     private val fallbackHosts: MutableSet<String> = ConcurrentHashMap.newKeySet()

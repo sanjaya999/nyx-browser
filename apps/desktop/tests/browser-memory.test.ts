@@ -1,0 +1,211 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { EventEmitter } from 'node:events';
+import { app, ipcMain, session } from 'electron';
+import { Browser } from '../src/main/browser-window';
+import { installIPC } from '../src/main/ipc';
+import { pressurePolicy } from '../src/main/memory-manager';
+import { Storage } from '../src/main/storage';
+import type { NyxBlockingContext } from '../src/main/shields';
+
+vi.mock('electron', async () => {
+  const { EventEmitter } = await import('node:events');
+  let nextId = 100;
+  class Contents extends EventEmitter {
+    id = ++nextId;
+    mainFrame = {};
+    url = '';
+    navigationHistory = { canGoBack: () => false, canGoForward: () => false };
+    getURL() { return this.url; }
+    getTitle() { return this.url; }
+    getOSProcessId() { return this.id + 1000; }
+    async loadURL(url: string) { this.url = url; }
+    isCurrentlyAudible = vi.fn(() => false);
+    isLoading = vi.fn(() => false);
+    isAudioMuted = vi.fn(() => false);
+    isDestroyed = () => false;
+    setWindowOpenHandler = vi.fn();
+    setAudioMuted = vi.fn();
+    setBackgroundThrottling = vi.fn();
+    send = vi.fn();
+    focus = vi.fn();
+    close = vi.fn(() => expect(this.eventNames()).toEqual([]));
+  }
+  class BrowserWindow extends EventEmitter {
+    webContents = new Contents();
+    contentView = { addChildView: vi.fn(), removeChildView: vi.fn() };
+    isDestroyed = () => false;
+    isVisible = () => true;
+    isMinimized = () => false;
+    setMenu = vi.fn();
+    getContentBounds = () => ({ width: 1260, height: 840 });
+    loadFile = vi.fn();
+  }
+  class WebContentsView {
+    webContents = new Contents();
+    setBackgroundColor = vi.fn();
+    setVisible = vi.fn();
+    setBounds = vi.fn();
+  }
+  const ses = Object.assign(new EventEmitter(), {
+    protocol: { handle: vi.fn(), unhandle: vi.fn() },
+    setPermissionRequestHandler: vi.fn(), setPermissionCheckHandler: vi.fn(),
+    clearCodeCaches: vi.fn().mockResolvedValue(undefined),
+  });
+  return {
+    BrowserWindow, WebContentsView, ipcMain: new EventEmitter(),
+    app: { getAppMetrics: vi.fn(() => []), commandLine: { appendSwitch: vi.fn() } },
+    session: { fromPartition: () => ses },
+    powerSaveBlocker: { start: vi.fn(() => 1), stop: vi.fn() },
+  };
+});
+vi.mock('../src/main/tray', () => ({ PlaybackTray: class { update() {} } }));
+
+describe('desktop memory and state IPC', () => {
+  let browser: Browser;
+  let blocked: number;
+  const shields = {
+    attach: vi.fn(), track: vi.fn(), count: () => blocked, forget: vi.fn(),
+    begin: (_ses: unknown, _id: number, url: string) => url,
+  };
+  const ses = session.fromPartition('persist:nyx');
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    blocked = 0;
+    browser = new Browser(false, new Storage(), shields as unknown as NyxBlockingContext, vi.fn());
+    installIPC(new Set([browser]));
+    vi.mocked(browser.win.webContents.send).mockClear();
+  });
+  afterEach(() => {
+    browser.win.emit('closed');
+    ipcMain.removeAllListeners();
+    vi.clearAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('coalesces 100 requests into one latest snapshot and flushes user actions immediately', () => {
+    const sender = browser.win.webContents;
+    for (let i = 0; i < 100; i++) {
+      blocked++;
+      browser.refresh();
+    }
+    vi.advanceTimersByTime(99);
+    expect(sender.send).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(sender.send).toHaveBeenCalledTimes(1);
+    expect(sender.send).toHaveBeenCalledWith('nyx:state', expect.objectContaining({
+      active: 1, mode: 'strict', tabs: [expect.objectContaining({ blocked: 100 })],
+    }));
+    browser.refresh();
+    ipcMain.emit('nyx:command', { sender, senderFrame: sender.mainFrame }, 'panel', 'history');
+    expect(sender.send).toHaveBeenLastCalledWith('nyx:state', expect.objectContaining({ panel: 'history' }));
+    vi.advanceTimersByTime(100);
+    expect(sender.send).toHaveBeenCalledTimes(2);
+    browser.refresh();
+    browser.win.emit('closed');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('drops download progress listeners when a window closes', () => {
+    const item = Object.assign(new EventEmitter(), {
+      getFilename: () => 'file.zip', getTotalBytes: () => 1024, getReceivedBytes: () => 512,
+    });
+    ses.emit('will-download', {}, item);
+    item.emit('updated', {}, 'progressing');
+    expect(browser.downloads.list()[0].received).toBe(512);
+    browser.win.emit('closed');
+    expect(item.eventNames()).toEqual([]);
+    expect(ses.listenerCount('will-download')).toBe(0);
+  });
+
+  it('keeps one feature switch and preserves background audio flags', async () => {
+    await import('../src/main/flags');
+    const calls = vi.mocked(app.commandLine.appendSwitch).mock.calls;
+    const features = calls.filter(([flag]) => flag === 'disable-features');
+    expect(features).toHaveLength(1);
+    expect(features[0][1]?.split(',')).toEqual(expect.arrayContaining([
+      'CalculateNativeWinOcclusion', 'IntensiveWakeUpThrottling', 'UseEcoQoSForBackgroundProcess',
+      'BackForwardCache', 'SpareRendererForSitePerProcess',
+    ]));
+    expect(Object.fromEntries(calls)).toMatchObject({
+      'js-flags': '--max-old-space-size=384 --optimize-for-size',
+      'renderer-process-limit': '6', 'disk-cache-size': '67108864', 'media-cache-size': '33554432',
+    });
+  });
+
+  it('sends a separate memory sample using live renderer PIDs without resending state', () => {
+    const pid = browser.tabs.wc.getOSProcessId();
+    vi.mocked(app.getAppMetrics).mockReturnValueOnce([
+      { pid, memory: { workingSetSize: 10240 } }, { pid: 2, memory: { workingSetSize: 2048 } },
+    ] as Electron.ProcessMetric[]);
+    browser.refreshMemory('moderate');
+    expect(browser.win.webContents.send).toHaveBeenCalledWith('nyx:memory', {
+      tier: 'moderate', totalMB: 12, tabMB: { 1: 10 },
+    });
+    expect(browser.win.webContents.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('protects playback, pinned, loading, internal and active tabs in critical and manual sweeps', () => {
+    const t = browser.tabs;
+    for (let i = 2; i <= 8; i++) t.create('https://example.com/' + i);
+    t.media.setAudible(2, true);
+    t.reportMedia(3, { title: 'Track', artist: 'A', playing: true });
+    t.tabs.get(4)!.pinned = true;
+    vi.mocked(t.tabs.get(5)!.view!.webContents.isLoading).mockReturnValue(true);
+    const lateAudio = t.tabs.get(6)!.view!.webContents;
+    vi.mocked(lateAudio.isCurrentlyAudible).mockReturnValueOnce(false).mockReturnValue(true);
+    const silent = t.tabs.get(7)!.view!.webContents;
+    blocked = 37;
+    expect(t.sweepIdleTabs(pressurePolicy(0))).toBe(1);
+    expect(ses.clearCodeCaches).toHaveBeenCalledWith({});
+    expect(t.sleepIdleTabsNow()).toBe(0);
+    expect(t.hibernate(1)).toBe(false);
+    expect(t.sleepingCount()).toBe(1);
+    expect(silent.close).toHaveBeenCalledOnce();
+    expect(lateAudio.close).not.toHaveBeenCalled();
+    expect(shields.forget).toHaveBeenCalledWith(silent.id);
+    expect(t.hasWebContents(silent.id)).toBe(false);
+    expect(t.list().find(tab => tab.id === 7)).toMatchObject({ sleeping: true, blocked: 37 });
+    expect(t.rendererPids().has(7)).toBe(false);
+    blocked = 0;
+    t.select(7);
+    expect(t.wc.id).not.toBe(silent.id);
+    expect(t.list().find(tab => tab.id === 7)).toMatchObject({ sleeping: false, blocked: 37 });
+    const woken = t.wc;
+    t.close(7);
+    expect(woken.close).toHaveBeenCalledOnce();
+    expect(shields.forget).toHaveBeenCalledWith(woken.id);
+  });
+
+  it('clears code cache under critical pressure even with no victims, without a five-second loop', async () => {
+    const critical = pressurePolicy(500);
+    browser.tabs.sweepIdleTabs(critical);
+    await vi.advanceTimersByTimeAsync(0);
+    browser.tabs.sweepIdleTabs(critical);
+    expect(ses.clearCodeCaches).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 45_000);
+    browser.tabs.sweepIdleTabs(critical);
+    expect(ses.clearCodeCaches).toHaveBeenCalledTimes(2);
+  });
+
+  it('allows only the shell main frame to purge and reports the actual count even with saver off', async () => {
+    const sender = browser.win.webContents;
+    const reply = vi.fn();
+    const t = browser.tabs;
+    t.profile.settings.memorySaver = false;
+    t.create('https://example.com/');
+    t.create('https://example.org/');
+    expect(t.sweepIdleTabs(pressurePolicy(0))).toBe(0);
+    ipcMain.emit('nyx:command', { sender, senderFrame: {}, reply }, 'sleepIdle');
+    expect(reply).not.toHaveBeenCalled();
+    expect(ses.clearCodeCaches).not.toHaveBeenCalled();
+    const event = { sender, senderFrame: sender.mainFrame, reply };
+    ipcMain.emit('nyx:command', event, 'sleepIdle');
+    expect(reply).toHaveBeenCalledWith('nyx:purged', 1);
+    expect(sender.send).toHaveBeenLastCalledWith('nyx:state', expect.objectContaining({ sleepingCount: 1 }));
+    await vi.advanceTimersByTimeAsync(0);
+    ipcMain.emit('nyx:command', event, 'sleepIdle');
+    expect(reply).toHaveBeenLastCalledWith('nyx:purged', 0);
+    expect(ses.clearCodeCaches).toHaveBeenCalledTimes(2);
+  });
+});

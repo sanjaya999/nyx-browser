@@ -110,6 +110,7 @@ export async function buildBundle(options: BuildBundleOptions = {}): Promise<Bui
   const files: BundleManifest['files'] = {};
 
   writeFile(outDir, 'desktop-ghostery.bin', desktop.buffer, files);
+  // Compact JSON (no indentation): smaller APK asset and lower peak memory when Android parses it.
   writeFile(outDir, 'ruleset.v1.json', android.json, files);
   writeFile(outDir, 'seed-domains.txt', fs.readFileSync(path.join(SEED_DIR, 'seed-domains.txt'), 'utf8'), files);
   for (const name of RULE_CONFIG_FILES) {

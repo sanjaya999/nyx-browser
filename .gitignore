@@ -12,6 +12,9 @@ Thumbs.db
 packages/adblock-core/dist/
 apps/desktop/resources/filters/desktop-ghostery.bin
 apps/desktop/resources/filters/lists/
+apps/desktop/resources/filters/injectables/
+apps/desktop/resources/filters/rules/
+apps/desktop/resources/filters/manifest.json
 apps/android/app/src/main/assets/adblock/ruleset.v1.json
 
 # Android / Gradle
@@ -25,3 +28,7 @@ apps/android/.idea/
 *.aab
 *.keystore
 *.jks
+
+# Generated in CI by sync-android.mjs / gen-android-parity.mjs
+apps/android/app/src/test/resources/vectors/
+package-lock.json

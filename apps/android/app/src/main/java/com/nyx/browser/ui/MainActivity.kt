@@ -1,6 +1,22 @@
 package com.nyx.browser.ui
 
 import android.Manifest
+import android.app.KeyguardManager
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.os.PersistableBundle
+import com.google.android.material.snackbar.Snackbar
+import com.nyx.browser.passwords.Login
+import com.nyx.browser.passwords.PasswordStore
+import com.nyx.browser.passwords.StoredLogin
+import android.app.DownloadManager
+import android.net.Uri
+import android.provider.Settings
+import android.webkit.ValueCallback
+import android.widget.PopupMenu
+import android.widget.Toast
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -28,7 +44,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var app: NyxApplication
@@ -44,6 +60,15 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { /* Permission result handled gracefully by OS */ }
 
+    private var pendingFileCallback: ValueCallback<Array<Uri>>? = null
+    private val fileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
+        pendingFileCallback?.onReceiveValue(uris)
+        pendingFileCallback = null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         app = application as NyxApplication
@@ -54,6 +79,8 @@ class MainActivity : AppCompatActivity() {
         setupControls()
         setupBackNavigation()
         setupFullscreenCallbacks()
+        setupFileChooser()
+        app.tabManager.passwordUi = this
         requestNotificationPermissionIfNeeded()
 
         app.tabManager.ensureAtLeastOneTab()
@@ -88,6 +115,11 @@ class MainActivity : AppCompatActivity() {
         uiScope.cancel()
         app.tabManager.onFullscreenEnter = null
         app.tabManager.onFullscreenExit = null
+        app.tabManager.fileChooserHandler = null
+        if (app.tabManager.passwordUi === this) app.tabManager.passwordUi = null
+        fillSnackbar?.dismiss()
+        pendingFileCallback?.onReceiveValue(null)
+        pendingFileCallback = null
         detachCurrentWebView()
         super.onDestroy()
     }
@@ -147,10 +179,11 @@ class MainActivity : AppCompatActivity() {
 
         binding.btnReload.setOnClickListener {
             val tab = app.tabManager.getActiveTab() ?: return@setOnClickListener
+            val wv = tab.webView ?: app.tabManager.wakeTab(tab)
             if (tab.isLoading) {
-                tab.webView.stopLoading()
+                wv.stopLoading()
             } else {
-                tab.webView.reload()
+                wv.reload()
             }
         }
 
@@ -159,13 +192,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnBack.setOnClickListener {
-            val tab = app.tabManager.getActiveTab() ?: return@setOnClickListener
-            if (tab.webView.canGoBack()) tab.webView.goBack()
+            val wv = app.tabManager.getActiveTab()?.webView ?: return@setOnClickListener
+            if (wv.canGoBack()) wv.goBack()
         }
 
         binding.btnForward.setOnClickListener {
-            val tab = app.tabManager.getActiveTab() ?: return@setOnClickListener
-            if (tab.webView.canGoForward()) tab.webView.goForward()
+            val wv = app.tabManager.getActiveTab()?.webView ?: return@setOnClickListener
+            if (wv.canGoForward()) wv.goForward()
         }
 
         binding.btnNewTab.setOnClickListener {
@@ -176,9 +209,7 @@ class MainActivity : AppCompatActivity() {
             TabSwitcherBottomSheet().show(supportFragmentManager, TabSwitcherBottomSheet.TAG)
         }
 
-        binding.btnBottomShields.setOnClickListener {
-            openShieldsSheet()
-        }
+        binding.btnMenu.setOnClickListener { showMainMenu(it) }
 
         binding.nowPlayingBar.setOnClickListener {
             val mediaTabId = app.tabManager.state.value.activeMediaState?.tabId ?: return@setOnClickListener
@@ -207,15 +238,291 @@ class MainActivity : AppCompatActivity() {
                     exitFullscreen()
                     return
                 }
-                val tab = app.tabManager.getActiveTab()
-                if (tab != null && tab.webView.canGoBack()) {
-                    tab.webView.goBack()
+                val wv = app.tabManager.getActiveTab()?.webView
+                if (wv != null && wv.canGoBack()) {
+                    wv.goBack()
                 } else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
                 }
             }
         })
+    }
+
+    // ---- Menu: bookmarks, history, search engine, passwords, downloads -----------------
+
+    private fun showMainMenu(anchor: View) {
+        val tab = app.tabManager.getActiveTab()
+        val url = tab?.url.orEmpty()
+        val isWebPage = url.startsWith("http://") || url.startsWith("https://")
+        val prefs = app.browserPrefs
+        val popup = PopupMenu(this, anchor)
+        val menu = popup.menu
+        if (isWebPage) {
+            menu.add(0, MENU_BOOKMARK, 0, if (prefs.isBookmarked(url)) R.string.menu_remove_bookmark else R.string.menu_add_bookmark)
+        }
+        menu.add(0, MENU_BOOKMARKS, 1, R.string.menu_bookmarks)
+        menu.add(0, MENU_HISTORY, 2, R.string.menu_history)
+        menu.add(0, MENU_DOWNLOADS, 3, R.string.menu_downloads)
+        menu.add(0, MENU_SEARCH, 4, getString(R.string.menu_search_engine, prefs.searchEngine.label))
+        menu.add(0, MENU_PASSWORDS, 5, R.string.menu_passwords)
+        menu.add(0, MENU_SHIELDS, 6, R.string.menu_shields)
+        popup.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                MENU_BOOKMARK -> {
+                    val added = prefs.toggleBookmark(url, tab?.title.orEmpty())
+                    toast(if (added) R.string.bookmark_added else R.string.bookmark_removed)
+                }
+                MENU_BOOKMARKS -> showSavedPages(bookmarks = true)
+                MENU_HISTORY -> showSavedPages(bookmarks = false)
+                MENU_DOWNLOADS -> openDownloads()
+                MENU_SEARCH -> chooseSearchEngine()
+                MENU_PASSWORDS -> showPasswordManager()
+                MENU_SHIELDS -> openShieldsSheet()
+            }
+            true
+        }
+        popup.show()
+    }
+
+    private fun showSavedPages(bookmarks: Boolean) {
+        val prefs = app.browserPrefs
+        val pages = if (bookmarks) prefs.bookmarks() else prefs.history()
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle(if (bookmarks) R.string.menu_bookmarks else R.string.menu_history)
+            .setNegativeButton(R.string.close, null)
+        if (pages.isEmpty()) {
+            builder.setMessage(if (bookmarks) R.string.bookmarks_empty else R.string.history_empty).show()
+            return
+        }
+        val labels = pages.map { p ->
+            val host = Uri.parse(p.url).host.orEmpty()
+            "${p.title.take(80)}\n$host"
+        }.toTypedArray()
+        builder.setItems(labels) { _, which -> app.tabManager.loadInputInActiveTab(pages[which].url) }
+        if (!bookmarks) {
+            builder.setNeutralButton(R.string.history_clear) { _, _ ->
+                prefs.clearHistory()
+                toast(R.string.history_cleared)
+            }
+        }
+        val dialog = builder.show()
+        if (bookmarks) {
+            dialog.listView?.setOnItemLongClickListener { _, _, position, _ ->
+                val page = pages[position]
+                MaterialAlertDialogBuilder(this)
+                    .setTitle(page.title)
+                    .setMessage(page.url)
+                    .setPositiveButton(R.string.delete) { _, _ ->
+                        prefs.removeBookmark(page.url)
+                        toast(R.string.bookmark_removed)
+                        dialog.dismiss()
+                        showSavedPages(bookmarks = true)
+                    }
+                    .setNegativeButton(R.string.close, null)
+                    .show()
+                true
+            }
+        }
+    }
+
+    private fun chooseSearchEngine() {
+        val engines = SearchEngine.entries
+        val current = engines.indexOf(app.browserPrefs.searchEngine)
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.choose_search_engine)
+            .setSingleChoiceItems(engines.map { it.label }.toTypedArray(), current) { dialog, which ->
+                val engine = engines[which]
+                app.browserPrefs.searchEngine = engine
+                TabManager.searchEngine = engine
+                toast(getString(R.string.search_engine_set, engine.label))
+                dialog.dismiss()
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    // ---- Built-in password manager -------------------------------------------------
+
+    private var fillSnackbar: Snackbar? = null
+    private var fillOfferTabId: String? = null
+    private var fillOfferOrigin: String? = null
+    private var pendingReveal: (() -> Unit)? = null
+    private val confirmCredentialLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) pendingReveal?.invoke()
+        pendingReveal = null
+    }
+
+    private fun hostOf(origin: String): String = Uri.parse(origin).host ?: origin
+
+    override fun offerSave(tabId: String, origin: String, username: String, password: String, isUpdate: Boolean) {
+        if (!app.tabManager.isActiveTab(tabId) || isFinishing) return
+        val who = username.ifBlank { getString(R.string.password_no_username) }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(if (isUpdate) R.string.password_update_title else R.string.password_save_title)
+            .setMessage(getString(R.string.password_save_message, who, hostOf(origin)))
+            .setPositiveButton(if (isUpdate) R.string.password_update else R.string.password_save) { _, _ ->
+                app.passwordStore.save(origin, username, password)
+                toast(R.string.password_saved)
+            }
+            .setNeutralButton(R.string.password_never) { _, _ -> app.passwordStore.neverSaveFor(origin) }
+            .setNegativeButton(R.string.password_not_now, null)
+            .show()
+    }
+
+    override fun offerFill(tabId: String, origin: String, logins: List<Login>, fill: (Login) -> Unit) {
+        if (!app.tabManager.isActiveTab(tabId) || isFinishing) return
+        fillSnackbar?.dismiss()
+        val label = if (logins.size == 1) {
+            getString(R.string.password_fill_one, logins[0].username.ifBlank { hostOf(origin) })
+        } else {
+            getString(R.string.password_fill_many, logins.size)
+        }
+        fillOfferTabId = tabId
+        fillOfferOrigin = origin
+        // Stays up until used, dismissed, or the user leaves this page / tab.
+        fillSnackbar = Snackbar.make(binding.root, label, Snackbar.LENGTH_INDEFINITE)
+            .setAnchorView(binding.bottomBar)
+            .setAction(R.string.password_fill) {
+                if (logins.size == 1) {
+                    fill(logins[0])
+                } else {
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle(hostOf(origin))
+                        .setItems(logins.map { it.username.ifBlank { getString(R.string.password_no_username) } }.toTypedArray()) { _, which ->
+                            fill(logins[which])
+                        }
+                        .setNegativeButton(R.string.close, null)
+                        .show()
+                }
+            }
+            .also { it.show() }
+    }
+
+    private fun showPasswordManager() {
+        val store = app.passwordStore
+        val entries = store.allEntries()
+        val builder = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.passwords_title)
+            .setNeutralButton(R.string.passwords_android_autofill) { _, _ -> showPasswordsInfo() }
+            .setNegativeButton(R.string.close, null)
+        if (entries.isEmpty()) {
+            builder.setMessage(R.string.passwords_empty).show()
+            return
+        }
+        val labels = entries.map { e -> "${hostOf(e.origin)}\n${e.username.ifBlank { getString(R.string.password_no_username) }}" }
+        builder.setItems(labels.toTypedArray()) { _, which -> showLoginActions(entries[which]) }.show()
+    }
+
+    private fun showLoginActions(entry: StoredLogin) {
+        val actions = arrayOf(
+            getString(R.string.password_show),
+            getString(R.string.password_copy),
+            getString(R.string.delete)
+        )
+        MaterialAlertDialogBuilder(this)
+            .setTitle(hostOf(entry.origin))
+            .setItems(actions) { _, which ->
+                when (which) {
+                    0 -> withDeviceUnlock {
+                        MaterialAlertDialogBuilder(this)
+                            .setTitle(entry.username.ifBlank { hostOf(entry.origin) })
+                            .setMessage(app.passwordStore.reveal(entry) ?: getString(R.string.password_unreadable))
+                            .setPositiveButton(R.string.close, null)
+                            .show()
+                    }
+                    1 -> withDeviceUnlock {
+                        val secret = app.passwordStore.reveal(entry) ?: return@withDeviceUnlock
+                        val clip = ClipData.newPlainText("password", secret)
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            clip.description.extras = PersistableBundle().apply {
+                                putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                            }
+                        }
+                        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
+                        toast(R.string.password_copied)
+                    }
+                    2 -> MaterialAlertDialogBuilder(this)
+                        .setTitle(R.string.password_delete_title)
+                        .setMessage(getString(R.string.password_save_message, entry.username, hostOf(entry.origin)))
+                        .setPositiveButton(R.string.delete) { _, _ ->
+                            app.passwordStore.delete(entry.origin, entry.username)
+                            showPasswordManager()
+                        }
+                        .setNegativeButton(R.string.close, null)
+                        .show()
+                }
+            }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    /** Ask for the phone's PIN / pattern / fingerprint before showing or copying a password. */
+    @Suppress("DEPRECATION")
+    private fun withDeviceUnlock(action: () -> Unit) {
+        val keyguard = getSystemService(KEYGUARD_SERVICE) as KeyguardManager
+        if (!keyguard.isDeviceSecure) {
+            action()
+            return
+        }
+        val intent = keyguard.createConfirmDeviceCredentialIntent(
+            getString(R.string.passwords_title),
+            getString(R.string.password_unlock_reason)
+        ) ?: run { action(); return }
+        pendingReveal = action
+        confirmCredentialLauncher.launch(intent)
+    }
+
+    private fun showPasswordsInfo() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.passwords_title)
+            .setMessage(R.string.passwords_message)
+            .setPositiveButton(R.string.passwords_open_settings) { _, _ -> openAutofillSettings() }
+            .setNegativeButton(R.string.close, null)
+            .show()
+    }
+
+    private fun openAutofillSettings() {
+        val candidates = buildList {
+            if (Build.VERSION.SDK_INT >= 34) add(Intent("android.settings.CREDENTIAL_PROVIDER"))
+            add(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).setData(Uri.parse("package:$packageName")))
+            add(Intent(Settings.ACTION_SETTINGS))
+        }
+        for (intent in candidates) {
+            try {
+                startActivity(intent)
+                return
+            } catch (_: Exception) {
+                // try the next one
+            }
+        }
+    }
+
+    private fun openDownloads() {
+        try {
+            startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {
+            toast(R.string.download_unsupported)
+        }
+    }
+
+    private fun toast(resId: Int) = Toast.makeText(this, resId, Toast.LENGTH_SHORT).show()
+    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+
+    private fun setupFileChooser() {
+        app.tabManager.fileChooserHandler = { callback, params ->
+            pendingFileCallback?.onReceiveValue(null)
+            pendingFileCallback = callback
+            try {
+                fileChooserLauncher.launch(params.createIntent())
+                true
+            } catch (_: Exception) {
+                pendingFileCallback = null
+                false
+            }
+        }
     }
 
     private fun setupFullscreenCallbacks() {
@@ -277,6 +584,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderSnapshot(snapshot: TabSnapshot) {
         val activeTab = snapshot.tabs.firstOrNull { it.id == snapshot.activeTabId }
+        fillSnackbar?.let { bar ->
+            if (bar.isShownOrQueued && (activeTab == null || activeTab.id != fillOfferTabId ||
+                    PasswordStore.originOf(activeTab.url) != fillOfferOrigin)
+            ) {
+                bar.dismiss()
+                fillSnackbar = null
+            }
+        }
             ?: snapshot.tabs.firstOrNull()
 
         if (activeTab != null) {
@@ -300,8 +615,8 @@ class MainActivity : AppCompatActivity() {
                 if (activeTab.isLoading && activeTab.progress < 100) View.VISIBLE else View.GONE
             binding.progressBar.progress = activeTab.progress
 
-            binding.btnBack.alpha = if (activeTab.webView.canGoBack()) 1.0f else 0.4f
-            binding.btnForward.alpha = if (activeTab.webView.canGoForward()) 1.0f else 0.4f
+            binding.btnBack.alpha = if (activeTab.webView?.canGoBack() == true) 1.0f else 0.4f
+            binding.btnForward.alpha = if (activeTab.webView?.canGoForward() == true) 1.0f else 0.4f
         }
 
         val media = snapshot.activeMediaState
@@ -318,14 +633,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun attachTabWebView(tab: BrowserTab) {
-        if (attachedTabId == tab.id && tab.webView.parent === binding.webViewContainer) {
+        val webView = tab.webView ?: app.tabManager.wakeTab(tab)
+        if (attachedTabId == tab.id && webView.parent === binding.webViewContainer) {
             return
         }
         detachCurrentWebView()
-        (tab.webView.parent as? ViewGroup)?.removeView(tab.webView)
-        tab.webView.attachBaseContextForActivity(this)
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.attachBaseContextForActivity(this)
         binding.webViewContainer.addView(
-            tab.webView,
+            webView,
             ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -360,5 +676,12 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_FOCUS_TAB_ID = "extra_focus_tab_id"
+        private const val MENU_BOOKMARK = 1
+        private const val MENU_BOOKMARKS = 2
+        private const val MENU_HISTORY = 3
+        private const val MENU_DOWNLOADS = 4
+        private const val MENU_SEARCH = 5
+        private const val MENU_PASSWORDS = 6
+        private const val MENU_SHIELDS = 7
     }
 }
