@@ -14,6 +14,7 @@ extraResources:
     to: filters
 linux:
   executableName: nyx-browser
+  executableArgs: []
   artifactName: nyx-browser-${version}-${arch}.${ext}
   icon: resources/icon.png
   category: Network

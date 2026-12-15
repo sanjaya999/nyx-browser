@@ -1,13 +1,20 @@
 import './flags';
-import { app, protocol, session } from 'electron';
+import { app, dialog, protocol, session } from 'electron';
 import { Browser } from './browser-window';
 import { installIPC } from './ipc';
 import { NyxBlockingContext } from './shields';
 import { Storage } from './storage';
 
-if (!app.requestSingleInstanceLock()) {
+// Some Linux portable launchers silently append --no-sandbox if user namespaces
+// are unavailable. Never create a browser window or a page in that configuration.
+if (app.commandLine.hasSwitch('no-sandbox')) {
+  dialog.showErrorBox('Nyx requires sandboxing',
+    'This launcher disabled Chromium sandboxing. On Ubuntu or Debian, install the Nyx .deb package.');
+  app.exit(1);
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  app.enableSandbox();
   protocol.registerSchemesAsPrivileged([{ scheme: 'nyx', privileges: { standard: true, secure: true } }]);
   const windows = new Set<Browser>();
   let openNormal: (() => void) | undefined;
