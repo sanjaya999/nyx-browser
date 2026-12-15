@@ -262,6 +262,7 @@
     btn('forward').disabled = !active.forward;
     btn('reload').replaceChildren(icon(active.loading ? 'close' : 'reload'));
     btn('reload').title = active.loading ? 'Stop' : 'Reload';
+    document.body.classList.toggle('loading', active.loading && !active.error);
     btn('bookmark').classList.toggle('selected', state.bookmarks.some(e => e.url === active.url));
     $('#count').textContent = active.blocked ? String(active.blocked) : '';
     for (const panel of panels) btn(panel).classList.toggle('selected', panel === state.panel);

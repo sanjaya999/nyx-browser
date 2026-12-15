@@ -12,7 +12,10 @@ import { HOME, hostname } from './url';
 export class Browser {
   readonly win = new BrowserWindow({
     title: 'Nyx Browser', width: 1260, height: 840, minWidth: 850, minHeight: 480,
-    backgroundColor: '#101114', icon: join(__dirname, '../../resources/icon.png'),
+    backgroundColor: '#0c0d10', icon: join(__dirname, '../../resources/icon.png'),
+    // Tabs live in the title bar (Chrome/Brave style); the OS draws themed window controls.
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { color: '#0c0d10', symbolColor: '#c9cedb', height: 40 },
     webPreferences: { preload: join(__dirname, '../preload/chrome.js'), sandbox: true,
       contextIsolation: true, nodeIntegration: false, partition: 'nyx-shell-' + randomUUID() },
   });

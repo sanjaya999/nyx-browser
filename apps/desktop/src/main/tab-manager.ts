@@ -22,6 +22,10 @@ interface Tab {
   lastActiveAt: number;
 }
 
+
+/** Height of the tab strip (40, = titleBarOverlay height) plus the toolbar (46). Keep in sync with styles.css. */
+const CHROME_HEIGHT = 86;
+
 export class TabManager {
   readonly tabs = new Map<number, Tab>();
   readonly media = new MediaHub(powerSaveBlocker, () => this.changed());
@@ -84,7 +88,7 @@ export class TabManager {
 
   layout() {
     const { width, height } = this.win.getContentBounds();
-    const y = 80 + (this.media.player ? 44 : 0) + (this.find ? 40 : 0);
+    const y = CHROME_HEIGHT + (this.media.player ? 44 : 0) + (this.find ? 40 : 0);
     for (const [id, { view, error }] of this.tabs) {
       if (!view) continue;
       view.setVisible(id === this.active && !error);
