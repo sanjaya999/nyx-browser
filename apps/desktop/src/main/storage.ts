@@ -1,8 +1,10 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Thumbnails } from './thumbnails';
+import { validVisitTime } from './history';
 
 const HISTORY_LIMIT = 1000;
+const HIDDEN_SITES_LIMIT = 200;
 
 export function isMode(value: unknown): value is Mode {
   return value === 'strict' || value === 'standard' || value === 'off';
@@ -23,7 +25,9 @@ export class Storage {
   extensions: SavedExtension[] = [];
   logins: { origin: string; username: string; secret: string }[] = [];
   bookmarks: Entry[] = [];
-  history: Entry[] = [];
+  history: HistoryEntry[] = [];
+  /** Sites the user removed from the new-tab page. */
+  hiddenSites: string[] = [];
   modes: Record<string, Mode> = {};
   settings = {
     extensionUpdates: true, autoUpdate: true, suggestions: true, rememberHistory: true, autofill: true,
@@ -44,9 +48,11 @@ export class Storage {
     this.file = join(directory, 'browser.json');
     try {
       const data = JSON.parse(readFileSync(this.file, 'utf8'));
-      const entries = (items: unknown): Entry[] => Array.isArray(items)
+      const now = Date.now();
+      const entries = (items: unknown, dated = false): HistoryEntry[] => Array.isArray(items)
         ? items.filter(e => typeof e?.title === 'string' && typeof e.url === 'string' && /^https?:\/\//.test(e.url))
-          .map(e => safeIcon(e.icon) ? { url: e.url, title: e.title, icon: e.icon } : { url: e.url, title: e.title })
+          .map(e => ({ url: e.url, title: e.title, ...(safeIcon(e.icon) ? { icon: e.icon } : {}),
+            ...(dated && validVisitTime(e.time, now) ? { time: e.time } : {}) }))
         : [];
       if (Array.isArray(data.logins)) this.logins = data.logins.filter((l: any) =>
         typeof l?.origin === 'string' && typeof l.username === 'string' && typeof l.secret === 'string');
@@ -54,7 +60,9 @@ export class Storage {
         e && typeof e.enabled === 'boolean' && [e.id, e.directory, e.digest, e.key, e.name, e.version]
           .every(field => typeof field === 'string') && /^[a-p]{32}$/.test(e.id) && /^[a-f0-9]{64}$/.test(e.digest));
       this.bookmarks = entries(data.bookmarks);
-      this.history = entries(data.history).slice(0, HISTORY_LIMIT);
+      this.history = entries(data.history, true).slice(0, HISTORY_LIMIT);
+      if (Array.isArray(data.hiddenSites)) this.hiddenSites = data.hiddenSites
+        .filter((site: unknown) => typeof site === 'string' && /^[a-z0-9.-]{1,253}$/i.test(site)).slice(0, HIDDEN_SITES_LIMIT);
       if (data.modes && typeof data.modes === 'object') {
         for (const [host, mode] of Object.entries(data.modes)) {
           if (isMode(mode)) this.modes[host] = mode;
@@ -73,15 +81,37 @@ export class Storage {
     return isMode(this.modes[host]) ? this.modes[host] : 'strict';
   }
 
-  recordVisit(entry: Entry) {
+  recordVisit(entry: Entry, time = Date.now()) {
     if (!this.settings.rememberHistory || !this.file) return;
     try {
       const url = new URL(entry.url);
       if (!/^https?:$/.test(url.protocol) || url.username || url.password) return;
     } catch { return; }
     this.history = this.history.filter(e => e.url !== entry.url);
-    this.history.unshift(entry);
+    this.history.unshift({ ...entry, time });
     this.save();
+  }
+
+  /** Remove every visit to one exact address. */
+  forgetVisit(url: string) {
+    const before = this.history.length;
+    this.history = this.history.filter(e => e.url !== url);
+    if (this.history.length === before) return false;
+    this.save();
+    return true;
+  }
+
+  hideSite(site: string) {
+    if (!/^[a-z0-9.-]{1,253}$/i.test(site)) return false;
+    this.hiddenSites = [site, ...this.hiddenSites.filter(s => s !== site)].slice(0, HIDDEN_SITES_LIMIT);
+    this.save();
+    return true;
+  }
+
+  unhideSites(site?: string) {
+    const before = this.hiddenSites.length;
+    this.hiddenSites = site === undefined ? [] : this.hiddenSites.filter(s => s !== site);
+    if (this.hiddenSites.length !== before) this.save();
   }
 
   suggest(input: string) {
@@ -101,9 +131,9 @@ export class Storage {
   save() {
     if (this.history.length > HISTORY_LIMIT) this.history.length = HISTORY_LIMIT;
     if (!this.file) return;
-    const { bookmarks, history, modes, settings } = this;
+    const { bookmarks, history, hiddenSites, modes, settings } = this;
     const tmp = this.file + '.tmp';
-    writeFileSync(tmp, JSON.stringify({ bookmarks, history, modes, settings, logins: this.logins, extensions: this.extensions }), { mode: 0o600 });
+    writeFileSync(tmp, JSON.stringify({ bookmarks, history, hiddenSites, modes, settings, logins: this.logins, extensions: this.extensions }), { mode: 0o600 });
     renameSync(tmp, this.file);
   }
 }

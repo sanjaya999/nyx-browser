@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SessionStore } from '../src/main/session-store';
 import { Thumbnails, thumbnailKey } from '../src/main/thumbnails';
-import { NEW_TAB_CSP, newTabPage, newTabTiles } from '../src/main/newtab';
+import { newTabCSP, newTabPage, newTabTiles } from '../src/main/newtab';
 import { Storage } from '../src/main/storage';
 
 const JPEG = 'data:image/jpeg;base64,' + Buffer.from('fake-jpeg').toString('base64');
@@ -77,8 +77,10 @@ describe('session restore, thumbnails and new-tab page', () => {
     expect(html).toContain('Wikipedia &lt;b&gt;&quot;x&quot;&lt;/b&gt;');
     expect(html).not.toContain('" onmouseover="');
     expect(html).toContain('<b>W</b>');
-    expect(NEW_TAB_CSP).toContain("img-src data:");
-    expect(NEW_TAB_CSP).not.toMatch(/https?:/);
+    const csp = newTabCSP('DuckDuckGo');
+    expect(csp).toContain("img-src data:");
+    // The only remote origin allowed is the search form target, never images, scripts or styles.
+    expect(csp.replace(/form-action [^;]*/, '')).not.toMatch(/https?:/);
     expect(newTabPage(profile, true)).not.toContain('class="tile"');
   });
 

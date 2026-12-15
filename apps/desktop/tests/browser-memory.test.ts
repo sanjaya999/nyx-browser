@@ -66,7 +66,7 @@ vi.mock('electron', async () => {
   });
   return {
     BrowserWindow, WebContentsView, ipcMain: new EventEmitter(),
-    app: { getAppMetrics: vi.fn(() => []), commandLine: { appendSwitch: vi.fn() } },
+    app: { getAppMetrics: vi.fn(() => []), getVersion: () => '0.0.0-test', commandLine: { appendSwitch: vi.fn() } },
     session: { fromPartition: () => ses },
     powerSaveBlocker: { start: vi.fn(() => 1), stop: vi.fn() },
   };
@@ -182,6 +182,7 @@ describe('desktop memory and state IPC', () => {
   it('drops download progress listeners when a window closes', () => {
     const item = Object.assign(new EventEmitter(), {
       getURLChain: () => ['https://example.org/file.zip'], getFilename: () => 'file.zip', getTotalBytes: () => 1024, getReceivedBytes: () => 512,
+      getURL: () => 'https://example.org/file.zip', isPaused: () => false,
     });
     ses.emit('will-download', {}, item);
     item.emit('updated', {}, 'progressing');

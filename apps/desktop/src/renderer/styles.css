@@ -267,3 +267,122 @@ body:has(#finder:not([hidden])) main { height: calc(100vh - var(--chrome-h) - 40
   padding: 0 13px; border-radius: 16px; white-space: nowrap;
 }
 #add-listing:hover { background: #afb7ff }
+
+/* ---------- Side panels: shared polish ---------- */
+aside { display: flex; flex-direction: column }
+aside[hidden] { display: none !important }
+aside .heading { flex: none }
+#filter { flex: none }
+#items { flex: 1 0 auto; padding-bottom: 24px }
+#items .glyph, #items .favicon {
+  width: 22px; height: 22px; flex: none; border-radius: 6px; display: grid; place-items: center;
+  font-size: 11px; font-weight: 700; color: #c3c9ff; background: var(--accent-soft); object-fit: contain;
+}
+#items .favicon { background: transparent }
+.entry { display: flex; align-items: center; gap: 10px; min-width: 0; text-align: left }
+.entry-text { display: flex; flex-direction: column; min-width: 0; flex: 1 }
+.entry-text strong { font-weight: 500; color: var(--text) }
+.entry-text small, .download-info small { margin-top: 2px }
+.row > button:not(.item) { height: 28px; min-width: 28px; padding: 0 5px; border-radius: 7px; color: var(--dim) }
+.row > button:not(.item) svg { width: 16px; height: 16px }
+.row > button:not(.item):hover { color: var(--text) }
+/* Row actions stay reachable by keyboard but only draw attention on hover or focus. */
+.history-row > button:not(.item), .bookmark-row > button:not(.item) { opacity: 0; transition: opacity .12s }
+.history-row:hover > button, .history-row:focus-within > button,
+.bookmark-row:hover > button, .bookmark-row:focus-within > button { opacity: 1 }
+.bookmark-row > button:disabled { opacity: 0 !important }
+.row:focus-within { background: var(--hover) }
+.item:focus-visible { outline-offset: -2px }
+.panel-actions, .setting-actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px }
+.setting-actions { justify-content: flex-end; margin: 12px 0 4px }
+.settings-section .setting-actions { justify-content: flex-start }
+.panel-actions .action-btn svg { width: 15px; height: 15px }
+.quiet-btn { height: 28px; padding: 0 12px; font-size: 12px; background: var(--hover); color: var(--text) }
+.primary-btn { height: 28px; padding: 0 14px; font-size: 12px; font-weight: 650; background: var(--accent); color: #101224 }
+.primary-btn:hover { background: #a3acff; color: #101224 }
+.more-btn { margin: 10px auto 0; height: 30px; color: #c3c9ff }
+.empty { text-align: center; padding: 36px 12px 12px; color: var(--dim) }
+.empty strong { display: block; color: var(--text); font-size: 14px; font-weight: 600; white-space: normal }
+.empty p { margin: 6px 0 0; font-size: 12.5px }
+.note { background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; font-size: 12.5px }
+
+/* History */
+h3.day { position: sticky; top: -16px; z-index: 1; margin: 16px -16px 4px; padding: 8px 16px; font-size: 12px; font-weight: 650;
+  letter-spacing: .2px; color: var(--dim); background: var(--surface) }
+.history-row .time { flex: none; width: 58px; font-size: 11.5px; font-variant-numeric: tabular-nums; color: var(--dim) }
+.clear-card > strong { display: block; font-size: 13.5px; margin-bottom: 4px }
+.clear-card .setting { padding: 10px 0 }
+.clear-card select { max-width: 150px }
+
+/* Downloads */
+.download-row { align-items: center }
+.download-row .entry { flex: 1 }
+.download-info { display: flex; flex-direction: column; min-width: 0; flex: 1 }
+.download-info strong { font-weight: 500; color: var(--text) }
+.download-row[data-status="cancelled"] .download-info strong, .download-row[data-status="interrupted"] .download-info strong {
+  color: var(--dim); text-decoration: line-through }
+.download-row[data-status="interrupted"] small { color: #ffacb7 }
+.file-kind { flex: none; width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; font-size: 9.5px;
+  font-weight: 750; letter-spacing: .3px; color: #c3c9ff; background: var(--accent-soft) }
+progress { appearance: none; width: 100%; height: 4px; margin-top: 7px; border: 0; border-radius: 2px; background: var(--line); overflow: hidden }
+progress::-webkit-progress-bar { background: var(--line); border-radius: 2px }
+progress::-webkit-progress-value { background: var(--accent); border-radius: 2px; transition: width .2s }
+progress:indeterminate { background: linear-gradient(90deg, var(--line), var(--accent), var(--line)); background-size: 200% 100%;
+  animation: nyx-load 1.2s linear infinite }
+
+/* Bookmarks */
+.edit-form { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 8px }
+.edit-form input { background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; user-select: text }
+.edit-form input:focus { border-color: var(--accent) }
+.form-error { color: #ffacb7 }
+
+/* Settings */
+.settings-nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 8px }
+.chip { height: 26px; padding: 0 10px; border-radius: 13px; font-size: 12px; background: var(--field); border: 1px solid var(--line); color: var(--text) }
+.chip:hover { border-color: #3a3e52 }
+.settings-section { margin: 12px 0; padding: 4px 14px 8px; border: 1px solid var(--line); border-radius: 12px; background: #13141a; scroll-margin-top: 8px }
+.settings-section > h3 { margin: 10px 0 2px; font-size: 13.5px; font-weight: 650 }
+.settings-section > p { font-size: 12.5px; margin: 8px 0 }
+.settings-section .memory-card { margin: 10px 0 4px; background: var(--field) }
+.settings-section .metric { font-size: 20px; margin: 8px 0 }
+label.setting { gap: 14px; padding: 12px 0; cursor: pointer }
+.settings-section > label.setting:first-of-type { border-top: 0 }
+.setting-copy { display: flex; flex-direction: column; min-width: 0; flex: 1 }
+.setting-copy small { white-space: normal; margin-top: 3px; line-height: 1.4 }
+.setting select { max-width: 150px }
+.version { display: block; font-size: 14px; margin: 10px 0 0 }
+
+/* Menu zoom row */
+.menu-zoom { display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 6px 0 14px }
+.menu-zoom > span { flex: 1 }
+.menu-zoom button { height: 28px; min-width: 28px; padding: 0 }
+.menu-zoom svg { width: 16px; height: 16px }
+.zoom-value { min-width: 54px !important; font-variant-numeric: tabular-nums; font-size: 12.5px }
+
+/* Zoom indicator in the toolbar (shown only when zoom is not 100%) */
+nav > .zoom-indicator {
+  width: auto; min-width: 0; height: 26px; padding: 0 10px; border-radius: 13px; font-size: 12px; font-weight: 600;
+  font-variant-numeric: tabular-nums; color: #c3c9ff; background: var(--accent-soft);
+}
+nav > .zoom-indicator:hover { background: #8b96ff3a }
+
+/* Error page tips */
+#error-tips { margin: 4px auto 0; padding: 0; list-style: none; text-align: left; width: fit-content; max-width: 100%; color: var(--dim); font-size: 13.5px }
+#error-tips:empty { display: none }
+#error-tips li { position: relative; padding-left: 16px; margin: 6px 0; line-height: 1.5 }
+#error-tips li::before { content: ""; position: absolute; left: 2px; top: .62em; width: 5px; height: 5px; border-radius: 50%; background: var(--accent) }
+
+/* Keyboard focus that is visible on dark surfaces without affecting mouse users. */
+aside :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; scroll-behavior: auto !important }
+}
+
+/* Menu memory row: keep labels on one line and never truncate the RAM figure. */
+#items > button.menu-meta > * { flex: none; white-space: nowrap; overflow: visible }
+#items > button.menu-meta #menu-ram { min-width: max-content }
+#items > button.menu-meta .pressure { margin-left: auto }
+/* The address pill already shows focus; no second ring on the input inside it. */
+#url:focus, #url:focus-visible { outline: none }
+#items > button.menu-meta { gap: 6px; overflow: hidden }
+#items > button.menu-meta .pressure[data-tier="normal"] { display: none }
