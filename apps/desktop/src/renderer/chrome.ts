@@ -62,9 +62,8 @@
   let memory: MemoryReport | undefined;
   let purgeResult = '';
   const tierLabels = { normal: 'Normal', moderate: 'Saving', critical: 'Critical' };
-  const sleepingCount = node('span');
-  $('#sleeping').append(sleepingCount);
   let lastTabs = '';
+  let lastBookmarks = '';
   let lastPanel = '';
   let lastExtensionActions = '';
   const extensionActions = $('#extension-actions');
@@ -100,20 +99,21 @@
     };
     return el;
   }
-  const panels: Panel[] = ['menu', 'extensions', 'passwords', 'shields', 'bookmarks', 'history', 'downloads'];
+  // Toolbar buttons that open a side panel. Everything else lives in the ⋮ menu.
+  const panels: Panel[] = ['menu', 'extensions', 'passwords', 'shields', 'downloads'];
   for (const panel of panels) btn(panel).onclick = () => send('panel', state.panel === panel ? null : panel);
-  for (const id of ['new','private','reopen','back','forward','reload','bookmark'] as const)
+  for (const id of ['new','back','forward','reload','bookmark'] as const)
     btn(id).onclick = () => send(id);
+  // Double-clicking an empty part of the strip is handled by the OS title bar; keep it from opening tabs.
+  $('#drag-space').ondblclick = e => e.preventDefault();
   for (const id of ['previous','toggle','next'] as const) btn(id).onclick = () => send('media', id);
   btn('add-listing').onclick = () => {
     if (state.listing) send('addListing', state.listing.id);
   };
-  btn('memory').onclick = () => send('panel', 'shields');
   btn('leave-error').onclick = () => active.back ? send('back') : send('navigate', 'nyx://newtab/');
   btn('retry').onclick = () => send('reload');
   btn('jump').onclick = () => send('switch', state.player!.id);
   btn('mute').onclick = () => send('mute', state.player!.id);
-  btn('find').onclick = () => send('find', !state.find);
   btn('done').onclick = () => send('find', false);
   btn('dismiss').onclick = () => send('panel', null);
   btn('up').onclick = () => send('search', query.value, false, true);
@@ -166,9 +166,11 @@
     const total = memory?.totalMB == null ? '— MB' : Math.round(memory.totalMB) + ' MB';
     const tier = memory ? tierLabels[memory.tier] : '';
     const sleeping = state.sleepingCount + (state.sleepingCount === 1 ? ' sleeping tab' : ' sleeping tabs');
-    $('#ram').textContent = total;
-    sleepingCount.textContent = String(state.sleepingCount);
-    btn('memory').title = 'Nyx RAM · ' + total + ' · ' + sleeping;
+    btn('shields').title = 'Shields and memory · Nyx RAM ' + total + ' · ' + sleeping;
+    const menuRam = document.querySelector<HTMLElement>('#menu-ram');
+    if (menuRam) menuRam.textContent = total;
+    const menuSleeping = document.querySelector<HTMLElement>('#menu-sleeping');
+    if (menuSleeping) menuSleeping.textContent = sleeping;
     for (const badge of document.querySelectorAll<HTMLElement>('.pressure')) {
       badge.textContent = tier;
       badge.dataset.tier = memory?.tier ?? '';
@@ -214,6 +216,30 @@
     return el;
   }
 
+  function bookmarkChip(entry: Entry) {
+    const el = node('button');
+    el.type = 'button';
+    el.title = entry.title + '\n' + entry.url;
+    const glyph = () => node('span', (entry.title || entry.url).replace(/^https?:\/\/(www\.)?/, '').charAt(0).toUpperCase() || '?', 'glyph');
+    if (entry.icon && /^https:\/\//.test(entry.icon)) {
+      const img = node('img');
+      img.alt = '';
+      img.referrerPolicy = 'no-referrer';
+      img.src = entry.icon;
+      img.onerror = () => img.replaceWith(glyph());
+      el.append(img);
+    } else el.append(glyph());
+    el.append(node('span', entry.title || entry.url));
+    el.onclick = e => send(e.ctrlKey || e.metaKey ? 'openTab' : 'navigate', entry.url);
+    el.onauxclick = e => { if (e.button === 1) { e.preventDefault(); send('openTab', entry.url); } };
+    el.onmousedown = e => { if (e.button === 1) e.preventDefault(); };
+    el.oncontextmenu = e => {
+      e.preventDefault();
+      send('bookmarkMenu', entry.url, { x: e.clientX, y: e.clientY });
+    };
+    return el;
+  }
+
   function checkbox(text: string, checked: boolean, set: (value: boolean) => void) {
     const label = node('label', text);
     const input = node('input');
@@ -233,16 +259,34 @@
     items.replaceChildren();
     filter.hidden = !['bookmarks', 'downloads', 'history'].includes(panel);
     if (panel === 'menu') {
+      $('h2').textContent = 'Nyx';
       const open = (name: Panel) => () => send('panel', name);
       const run = (action: 'new' | 'private' | 'reopen') => () => { send('panel', null); send(action); };
-      items.append(button('New tab', run('new')), button('New private window', run('private')),
-        button('Reopen closed tab', run('reopen')), node('hr'),
-        button('Extensions', open('extensions')),
-        button('Passwords & autofill', open('passwords')), button('Bookmarks', open('bookmarks')),
-        button('History', open('history')), button('Downloads', open('downloads')),
-        button('Find in page', () => { send('panel', null); send('find', true); }), node('hr'),
-        button('Shields', open('shields')), button('Updates', open('updates')), button('Settings', open('settings')),
-        button('Developer tools · F12', () => send('devtools')));
+      const entry = (label: string, click: () => void, keys = '') => {
+        const b = button(label, click);
+        if (keys) b.append(node('kbd', keys));
+        return b;
+      };
+      const meta = button('Memory', open('shields'));
+      meta.className = 'menu-meta';
+      meta.title = 'Shields, memory saver and sleeping tabs';
+      const ram = node('strong', '— MB');
+      ram.id = 'menu-ram';
+      const sleeping = node('span');
+      sleeping.id = 'menu-sleeping';
+      meta.replaceChildren(icon('moon'), node('span', 'Nyx RAM'), ram, node('span', '·'), sleeping, node('span', '', 'pressure'));
+      items.append(meta,
+        entry('New tab', run('new'), 'Ctrl+T'), entry('New window', () => { send('panel', null); send('newWindow'); }, 'Ctrl+N'),
+        entry('New private window', run('private'), 'Ctrl+Shift+N'),
+        entry('Reopen closed tab', run('reopen'), 'Ctrl+Shift+T'), node('hr'),
+        entry('Bookmarks', open('bookmarks'), 'Ctrl+Shift+O'),
+        entry(state.bookmarksBar ? 'Hide bookmarks bar' : 'Show bookmarks bar', () => send('bookmarksBar', !state.bookmarksBar), 'Ctrl+Shift+B'),
+        entry('History', open('history'), 'Ctrl+H'), entry('Downloads', open('downloads'), 'Ctrl+J'),
+        entry('Passwords & autofill', open('passwords')), entry('Extensions', open('extensions')), node('hr'),
+        entry('Find in page', () => { send('panel', null); send('find', true); }, 'Ctrl+F'),
+        entry('Print…', () => { send('panel', null); send('print'); }, 'Ctrl+P'),
+        entry('Developer tools', () => send('devtools'), 'F12'), node('hr'),
+        entry('Shields & memory', open('shields')), entry('Updates', open('updates')), entry('Settings', open('settings'), 'Ctrl+,'));
       return;
     }
     if (panel === 'updates') {
@@ -330,7 +374,12 @@
       if (panel === 'settings' && !state.private) {
         items.append(node('h3', 'Widevine protected media'), node('p', state.widevine));
         if (mediaStatus) items.append(node('p', mediaStatus));
-        items.append(checkbox('Save history', state.rememberHistory, v => send('rememberHistory', v)),
+        items.append(node('h3', 'On startup and exit'),
+          checkbox('Continue where you left off', state.restoreSession, v => send('restoreSession', v)),
+          checkbox('Ask before closing a window with tabs', state.confirmClose, v => send('confirmClose', v)),
+          checkbox('Show bookmarks bar', state.bookmarksBar, v => send('bookmarksBar', v)),
+          node('h3', 'Privacy'),
+          checkbox('Save history', state.rememberHistory, v => send('rememberHistory', v)),
           checkbox('Suggest history and bookmarks', state.suggestions, v => send('suggestions', v)),
           checkbox('Save and fill passwords', state.autofill, v => send('autofill', v)));
       }
@@ -479,7 +528,18 @@
     const hasUpdate = state.updates?.status === 'available' || state.updates?.status === 'ready';
     btn('menu').classList.toggle('has-update', hasUpdate);
     btn('menu').title = hasUpdate ? 'Menu · Update available' : 'Menu';
-    btn('private').classList.toggle('selected', state.private);
+    $('#private').hidden = !state.private;
+    document.body.classList.toggle('bookmarks-bar', state.bookmarksBarVisible);
+    $('#bookmarks-bar').hidden = !state.bookmarksBarVisible;
+    const bookmarksKey = JSON.stringify(state.bookmarksBarVisible ? state.bookmarks : []);
+    if (lastBookmarks !== bookmarksKey) {
+      lastBookmarks = bookmarksKey;
+      $('#bookmarks-bar').replaceChildren(...(state.bookmarksBarVisible ? [...state.bookmarks].reverse().map(bookmarkChip) : []));
+    }
+    btn('downloads').hidden = !state.downloadCount;
+    btn('downloads').classList.toggle('active-download', state.downloading > 0);
+    btn('downloads').title = state.downloading
+      ? 'Downloads · ' + state.downloading + ' in progress (Ctrl+J)' : 'Downloads (Ctrl+J)';
     btn('back').disabled = !active.back;
     btn('forward').disabled = !active.forward;
     btn('reload').replaceChildren(icon(active.loading ? 'close' : 'reload'));
@@ -501,10 +561,10 @@
     $('#finder').hidden = !state.find;
     $('#matches').textContent = state.matches;
     if (finding) { query.value = ''; query.focus(); }
-    const panelKey = JSON.stringify([state.panel, state.panel === 'menu' ? null : state.panel === 'passwords'
+    const panelKey = JSON.stringify([state.panel, state.panel === 'menu' ? state.bookmarksBar : state.panel === 'passwords'
       ? [state.loginSite, state.accounts, state.vault, state.autofill]
       : state.panel === 'settings' || state.panel === 'shields'
-      ? [state.widevine, active.url, state.mode, state.keepAlive, state.tray, state.memorySaver, state.engine, state.suggestions, state.rememberHistory, state.autofill]
+      ? [state.widevine, active.url, state.mode, state.restoreSession, state.confirmClose, state.bookmarksBar, state.keepAlive, state.tray, state.memorySaver, state.engine, state.suggestions, state.rememberHistory, state.autofill]
       : state.panel === 'extensions' ? [state.extensions, state.listing] : state.panel && state[state.panel]]);
     const panelChanged = panelKey !== lastPanel;
     if (panelChanged) {

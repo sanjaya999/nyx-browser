@@ -3,12 +3,13 @@ import { MediaHub } from './audio-manager';
 import {
   MemoryManager, canHibernateTab, isInternalOrBlankUrl, pressurePolicy, systemFreeMB, type MemoryTabSnapshot,
 } from './memory-manager';
-import type { Storage } from './storage';
+import { safeIcon, type Storage } from './storage';
 import type { NyxBlockingContext } from './shields';
 import { isSafeViewSourceURL, webURL, transport } from './security';
 import { parseAddress, HOME } from './url';
 import { installContextMenu, type ContextMenuOptions } from './context-menu';
 import { DockedDevTools, dockedDevToolsWidth } from './devtools';
+import type { SavedWindow } from './session-store';
 
 interface Tab {
   id: number;
@@ -23,11 +24,15 @@ interface Tab {
   pinned: boolean;
   muted: boolean;
   lastActiveAt: number;
+  thumbnailTimer?: ReturnType<typeof setTimeout>;
 }
 
 
 /** Height of the tab strip (40, = titleBarOverlay height) plus the toolbar (46). Keep in sync with styles.css. */
 export const CHROME_HEIGHT = 86;
+/** Height of the optional bookmarks bar below the toolbar. Keep in sync with --bar-h in styles.css. */
+export const BOOKMARKS_BAR_HEIGHT = 32;
+const THUMBNAIL_DELAY_MS = 2000;
 
 function internalExtensionURL(input: string): string | undefined {
   try {
@@ -81,6 +86,15 @@ export class TabManager {
   }
 
   get isHtmlFullscreen() { return this.fullscreenTabId === this.active; }
+
+  /** The bookmarks bar shows once there is something on it, like Chrome's default. */
+  get bookmarksBarVisible() {
+    return this.profile.settings.bookmarksBar && this.profile.bookmarks.length > 0;
+  }
+
+  get chromeHeight() {
+    return CHROME_HEIGHT + (this.bookmarksBarVisible ? BOOKMARKS_BAR_HEIGHT : 0);
+  }
 
   get current() { return this.tabs.get(this.active)!; }
   get wc() {
@@ -136,7 +150,7 @@ export class TabManager {
       if (this.devtools.isOpen) this.devtools.setBounds({ x: 0, y: 0, width: 0, height: 0 });
       return;
     }
-    const y = CHROME_HEIGHT + this.suggestionCount * 36 + (this.media.player ? 44 : 0) + (this.find ? 40 : 0);
+    const y = this.chromeHeight + this.suggestionCount * 36 + (this.media.player ? 44 : 0) + (this.find ? 40 : 0);
     const contentHeight = Math.max(1, height - y);
     const available = Math.max(1, width - (this.panel ? 340 : 0));
     const docked = this.devtools.isOpen && this.devtools.tabId === this.active;
@@ -284,7 +298,7 @@ export class TabManager {
       this.extensionUpdate(id, { url });
     });
     wc.on('did-navigate-in-page', (_, url, main) => {
-      if (main) { tab.url = url; this.changed(); this.extensionUpdate(id, { url }); }
+      if (main) { tab.url = url; this.changed(); this.extensionUpdate(id, { url }); this.scheduleThumbnail(tab); }
     });
     wc.on('did-finish-load', () => {
       if (wc.getTitle()) tab.title = wc.getTitle();
@@ -292,6 +306,7 @@ export class TabManager {
         this.profile.recordVisit({ title: wc.getTitle() || tab.url, url: wc.getURL() });
       }
       if (id === this.active && tab.url === HOME) this.focusAddress();
+      this.scheduleThumbnail(tab);
       this.changed();
     });
     wc.on('did-fail-load', (_, code, message, failed, main) => {
@@ -368,6 +383,57 @@ export class TabManager {
     return id;
   }
 
+  /** Restore a saved window: every tab stays unloaded until it is selected, so startup stays light. */
+  restore(saved: SavedWindow) {
+    const ids: number[] = [];
+    for (const entry of saved.tabs) {
+      if (!webURL(entry.url)) continue;
+      const id = this.nextId++;
+      this.tabs.set(id, {
+        id, view: null, wcId: null, url: entry.url, title: entry.title || entry.url, icon: '', error: '',
+        savedBlocked: 0, sleeping: true, pinned: false, muted: false, lastActiveAt: Date.now(),
+      });
+      ids.push(id);
+    }
+    if (!ids.length) return false;
+    this.select(ids[Math.max(0, Math.min(ids.length - 1, saved.active))]);
+    return true;
+  }
+
+  /** Open web pages in tab order, for "continue where you left off". */
+  sessionSnapshot(): SavedWindow {
+    const tabs: SavedWindow['tabs'] = [];
+    let active = 0;
+    for (const [id, tab] of this.tabs) {
+      const wc = tab.view?.webContents;
+      const live = !tab.sleeping && wc && !wc.isDestroyed() ? wc : undefined;
+      const url = (!tab.error && live?.getURL()) || tab.url;
+      if (!webURL(url)) continue;
+      if (id === this.active) active = tabs.length;
+      tabs.push({ url, title: live?.getTitle() || tab.title || url });
+    }
+    return { tabs, active: Math.min(active, Math.max(0, tabs.length - 1)) };
+  }
+
+  /** Capture a small local preview of the visible page for the new-tab tiles. */
+  private scheduleThumbnail(tab: Tab) {
+    clearTimeout(tab.thumbnailTimer);
+    if (!this.ses.isPersistent() || !this.profile.settings.rememberHistory) return;
+    tab.thumbnailTimer = setTimeout(() => {
+      tab.thumbnailTimer = undefined;
+      const wc = tab.view?.webContents;
+      if (this.disposed || tab.id !== this.active || tab.error || !wc || wc.isDestroyed() ||
+          typeof wc.capturePage !== 'function' || this.fullscreenTabId !== null) return;
+      const url = wc.getURL();
+      if (!/^https:/.test(url)) return;
+      wc.capturePage().then(image => {
+        if (image.isEmpty() || wc.isDestroyed() || wc.getURL() !== url) return;
+        const preview = image.resize({ width: 400, quality: 'good' });
+        this.profile.thumbnails.set(url, 'data:image/jpeg;base64,' + preview.toJPEG(68).toString('base64'));
+      }).catch(() => {});
+    }, THUMBNAIL_DELAY_MS);
+  }
+
   private contextMenuOptions(tab: Tab): ContextMenuOptions {
     return {
       engine: this.profile.settings.engine,
@@ -418,6 +484,8 @@ export class TabManager {
   }
 
   private detachView(tab: Tab) {
+    clearTimeout(tab.thumbnailTimer);
+    tab.thumbnailTimer = undefined;
     if (this.fullscreenTabId === tab.id) this.fullscreenTabId = null;
     if (this.devtools.tabId === tab.id) this.devtools.close();
     const { view, wcId } = tab;
@@ -525,7 +593,11 @@ export class TabManager {
     const p = this.profile;
     if (!/^https?:\/\//.test(url)) return;
     if (p.bookmarks.some(e => e.url === url)) p.bookmarks = p.bookmarks.filter(e => e.url !== url);
-    else p.bookmarks.unshift({ url, title: this.wc.getTitle() || url });
+    else {
+      const icon = this.current.icon;
+      p.bookmarks.unshift({ url, title: this.wc.getTitle() || url, ...(safeIcon(icon) ? { icon } : {}) });
+    }
+    this.layout();
     p.save();
   }
 

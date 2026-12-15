@@ -19,7 +19,7 @@ interface UpdatePanel {
 type Panel = 'updates' | 'extensions' | 'menu' | 'settings' | 'passwords' | 'shields' | 'bookmarks' | 'history' | 'downloads';
 type Engine = 'DuckDuckGo' | 'Google';
 type MediaCommand = 'toggle' | 'previous' | 'next';
-interface Entry { url: string; title: string }
+interface Entry { url: string; title: string; icon?: string }
 interface TabInfo extends Entry {
   id: number; icon: string; muted: boolean; audible: boolean; loading: boolean;
   back: boolean; forward: boolean; blocked: number; error: string; sleeping: boolean;
@@ -42,6 +42,8 @@ interface BrowserState {
   find: boolean; matches: string; mode: Mode; keepAlive: boolean; tray: boolean;
   memorySaver: boolean; sleepingCount: number; engine: Engine;
   player?: MediaState & { id: number }; bookmarks: Entry[]; history: Entry[]; downloads: DownloadInfo[];
+  bookmarksBar: boolean; bookmarksBarVisible: boolean; confirmClose: boolean; restoreSession: boolean;
+  downloadCount: number; downloading: number;
 }
 interface Actions {
   update: [UpdateAction]; autoUpdate: [boolean];
@@ -50,7 +52,9 @@ interface Actions {
   devtools: []; suggest: [string | null]; suggestions: [boolean]; rememberHistory: [boolean]; autofill: [boolean];
   fill: [string, string]; forget: [string, string];
   new: []; switch: [number]; close: [number]; mute: [number]; reopen: []; private: [];
-  navigate: [string]; back: []; forward: []; reload: []; bookmark: []; remove: [string]; clear: [];
+  navigate: [string]; openTab: [string]; bookmarkMenu: [string, { x: number; y: number }?];
+  bookmarksBar: [boolean]; confirmClose: [boolean]; restoreSession: [boolean]; newWindow: []; print: [];
+  back: []; forward: []; reload: []; bookmark: []; remove: [string]; clear: [];
   panel: [Panel | null]; mode: [Mode]; keepAlive: [boolean]; tray: [boolean];
   memorySaver: [boolean]; sleepIdle: []; engine: [Engine];
   find: [boolean]; search: [string, boolean, boolean]; media: [MediaCommand];

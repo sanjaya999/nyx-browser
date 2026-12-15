@@ -14,7 +14,8 @@
   --icon: #c4c9d6;
   --strip-h: 40px;           /* = titleBarOverlay.height in browser-window.ts */
   --nav-h: 46px;             /* strip + nav = CHROME_HEIGHT (86) in tab-manager.ts */
-  --chrome-h: calc(var(--strip-h) + var(--nav-h));
+  --bar-h: 0px;              /* bookmarks bar; 32px = BOOKMARKS_BAR_HEIGHT in tab-manager.ts */
+  --chrome-h: calc(var(--strip-h) + var(--nav-h) + var(--bar-h));
   /* Room for the OS window controls drawn by the Window Controls Overlay. */
   --controls-w: max(10px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
 }
@@ -39,12 +40,17 @@ button:disabled { opacity: .3; cursor: default; background: transparent }
 svg, img { width: 18px; height: 18px; flex: none }
 
 /* ---------- Title bar / tab strip ---------- */
+/* Since Electron 44 Chromium no longer cascades app-region the old way, so every box that covers
+   empty title-bar space declares drag itself, and only interactive controls opt out. */
+#strip, #tabs, #drag-space { -webkit-app-region: drag; app-region: drag }
+#strip button, .tab, .tab *, #private { -webkit-app-region: no-drag; app-region: no-drag }
 #strip {
   height: var(--strip-h); padding: 0 var(--controls-w) 0 8px; gap: 4px;
-  background: var(--frame); -webkit-app-region: drag;
+  background: var(--frame);
 }
-#strip button, .tab { -webkit-app-region: no-drag }
 #tabs { min-width: 0; flex: 0 1 auto; height: 100%; align-items: flex-end; gap: 0; padding: 0 10px; overflow-x: auto; scrollbar-width: none }
+/* Always leave a grab area beside the new-tab button, even with many tabs open. */
+#drag-space { flex: 1 0 56px; align-self: stretch; min-width: 56px }
 #tabs::-webkit-scrollbar { display: none }
 .tab {
   position: relative; flex: 0 1 230px; min-width: 64px; height: 34px; padding: 0 6px 0 12px; gap: 8px;
@@ -74,21 +80,33 @@ svg, img { width: 18px; height: 18px; flex: none }
 .tab.sleeping:hover { opacity: .9 }
 .tab .sleep-badge { width: 15px; height: 15px; color: var(--accent) }
 #new { margin: 4px 2px 0; min-width: 30px; height: 30px; border-radius: 50% }
-#reopen { min-width: 30px; height: 30px; border-radius: 50%; margin-top: 4px }
-#memory {
-  margin-left: auto; gap: 8px; padding: 0 10px; height: 28px; border-radius: 14px; font-size: 12px;
-  font-variant-numeric: tabular-nums; color: var(--dim); background: #ffffff07;
-}
-#memory:hover { color: var(--text) }
-#sleeping { display: flex; align-items: center; gap: 3px; color: #b3bbff }
-#sleeping svg { width: 14px; height: 14px }
 .pressure { padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; color: #8ce1bf; background: #54d9ad18 }
 .pressure:empty { display: none }
 .pressure[data-tier="moderate"] { color: #ffd88c; background: #ffbe521c }
 .pressure[data-tier="critical"] { color: #ffacb7; background: #ff667723 }
-#private { padding: 0 12px; height: 28px; border-radius: 14px; font-size: 12px; gap: 6px; color: var(--dim) }
+#private {
+  display: flex; align-items: center; padding: 0 12px; height: 26px; border-radius: 13px; font-size: 12px; gap: 6px;
+  color: #d9b8ff; background: #b07cff22; flex: none;
+}
 #private svg { width: 16px; height: 16px }
-#private.selected { color: #d9b8ff; background: #b07cff22 }
+
+/* ---------- Bookmarks bar ---------- */
+body.bookmarks-bar { --bar-h: 32px }
+#bookmarks-bar {
+  display: flex; align-items: center; gap: 2px; height: var(--bar-h); padding: 0 10px; overflow: hidden;
+  background: var(--surface); border-bottom: 1px solid #00000066;
+}
+#bookmarks-bar button {
+  flex: 0 1 auto; height: 26px; min-width: 0; max-width: 190px; padding: 0 9px 0 7px; gap: 7px;
+  border-radius: 13px; justify-content: start; color: var(--text); font-size: 12.5px;
+}
+#bookmarks-bar span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0 }
+#bookmarks-bar img, #bookmarks-bar .glyph { width: 16px; height: 16px; flex: none; border-radius: 4px }
+#bookmarks-bar .glyph {
+  display: grid; place-items: center; font-size: 10px; font-weight: 700; color: #c3c9ff; background: var(--accent-soft);
+}
+/* Toolbar shadow sits under the bookmarks bar when it is shown. */
+body.bookmarks-bar nav { border-bottom-color: transparent }
 
 /* ---------- Toolbar ---------- */
 nav {
@@ -197,6 +215,17 @@ body:has(#finder:not([hidden])) main { height: calc(100vh - var(--chrome-h) - 40
 #retry { background: var(--accent); color: var(--bg); padding: 0 18px; font-weight: 600 }
 
 #menu { font-size: 23px; font-weight: 600 }
+#passwords:not(.available) { display: none }
+#downloads.active-download { color: var(--accent) }
+#downloads.active-download::after {
+  content: ""; position: absolute; right: 6px; bottom: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent);
+}
+.menu-meta { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; padding: 10px 14px; border-radius: 10px;
+  background: var(--field); border: 1px solid var(--line); color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums;
+  width: 100%; height: auto; justify-content: start }
+.menu-meta strong { color: var(--text); font-size: 13px }
+#items > button.menu-meta { height: auto; padding: 10px 14px }
+#items > button kbd { margin-left: auto; color: var(--dim); font: 11.5px inherit; font-family: inherit }
 #passwords.available { background: var(--accent-soft); color: #bcc4ff }
 #suggestions { background: var(--surface); padding: 0 12px }
 #suggestions button, #items > button { width: 100%; height: 36px; justify-content: start; gap: 14px; padding: 0 14px }

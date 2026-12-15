@@ -12,7 +12,9 @@ import { loginOrigin, vaultAvailable } from './logins';
 import { Storage } from './storage';
 import type { NyxBlockingContext } from './shields';
 import { TabManager } from './tab-manager';
-import { PlaybackTray } from './tray';
+import { isQuitting, PlaybackTray } from './tray';
+import { NEW_TAB_CSP, newTabPage } from './newtab';
+import type { SavedWindow } from './session-store';
 import type { Updater } from './updates';
 import { HOME, hostname } from './url';
 import { webURL } from './security';
@@ -38,10 +40,16 @@ export class Browser {
   readonly session: Session;
   private disposed = false;
   private pending?: ReturnType<typeof setTimeout>;
+  private closeConfirmed = false;
+  private confirming = false;
+  /** Called after every state push, so the app can remember open tabs. */
+  onStateChange?: () => void;
+  /** Called once a close is going ahead (after any confirmation), before the window tears down. */
+  onClosing?: () => void;
 
   constructor(readonly incognito: boolean, profile: Storage, shields: NyxBlockingContext,
     readonly openPrivate: (url?: string) => void, readonly openNormal?: () => void, readonly updater?: Updater,
-    initialUrl?: string) {
+    initialUrl?: string, restore?: SavedWindow) {
     const ses = session.fromPartition(incognito ? 'nyx-private-' + randomUUID() : 'persist:nyx');
     this.session = ses;
     shields.attach(ses, profile);
@@ -55,12 +63,8 @@ export class Browser {
     let shared = sessions.get(ses);
     if (!shared) ses.protocol.handle('nyx', request => {
       if (request.url !== HOME) return new Response('', { status: 404 });
-      return new Response(`<!doctype html><meta charset="utf-8"><title>New tab</title>
-        <style>body{background:radial-gradient(ellipse at 50% 30%,#20243a,#101114 65%);color:#eff0fa;
-        margin:0;display:grid;place-content:center;min-height:90vh;text-align:center;font:16px system-ui}
-        h1{font-size:54px;margin:0;letter-spacing:-3px}span{color:#98a4ff}p{color:#acb0c3}</style>
-        <h1><span>☾</span> Nyx</h1><p>${incognito ? 'Private browsing · ' : ''}Press Ctrl + L to search or enter an address</p>`,
-        { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'" } });
+      return new Response(newTabPage(profile, incognito),
+        { headers: { 'content-type': 'text/html; charset=utf-8', 'content-security-policy': NEW_TAB_CSP, 'cache-control': 'no-store' } });
     });
     const { win } = this;
     const shellProtocol = win.webContents.session.protocol;
@@ -70,6 +74,7 @@ export class Browser {
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     this.tabs = new TabManager(win, ses, profile, shields, this.refresh, this.shortcuts, this.openPrivate);
     this.tray = new PlaybackTray(this.tabs);
+    win.on('close', event => this.confirmClose(event, profile));
     if (!shared) {
       const windows = new Set<Browser>();
       const refresh = () => { for (const b of windows) b.refresh(); };
@@ -123,7 +128,54 @@ export class Browser {
       dialog.showErrorBox('Nyx could not load its toolbar', 'Reinstall Nyx from the official release and open the new installation.');
       win.destroy();
     });
-    this.tabs.create(initialUrl && webURL(initialUrl) ? initialUrl : HOME);
+    const restored = !!restore && this.tabs.restore(restore);
+    if (!restored || (initialUrl && webURL(initialUrl))) this.tabs.create(initialUrl && webURL(initialUrl) ? initialUrl : HOME);
+  }
+
+  /** True when closing would lose something: more than one tab, or any open page. */
+  private get hasPages() {
+    const tabs = [...this.tabs.tabs.values()];
+    return tabs.length > 1 || tabs.some(tab => tab.url !== HOME);
+  }
+
+  private confirmClose(event: Electron.Event, profile: Storage) {
+    const t = this.tabs;
+    // The playback tray keeps the window alive instead of closing it; nothing to confirm.
+    const toTray = !!t.tabs.size && !!t.media.player?.playing &&
+      (profile.settings.closeToTrayWhilePlaying || process.platform === 'linux');
+    if (isQuitting || toTray) {
+      if (isQuitting) this.onClosing?.();
+      return;
+    }
+    if (this.closeConfirmed || !profile.settings.confirmClose || !this.hasPages || !t.tabs.size) {
+      this.onClosing?.();
+      return;
+    }
+    event.preventDefault();
+    if (this.confirming) return;
+    this.confirming = true;
+    const count = t.tabs.size;
+    void dialog.showMessageBox(this.win, {
+      type: 'question',
+      title: 'Close Nyx Browser?',
+      message: count === 1 ? 'Close this window and its tab?' : `Close this window and its ${count} tabs?`,
+      detail: this.incognito
+        ? 'Private tabs, cookies and history from this window will be erased.'
+        : profile.settings.restoreSession
+          ? 'Your tabs will be reopened the next time you start Nyx.'
+          : 'Turn on "Continue where you left off" in Settings to reopen tabs next time.',
+      buttons: ['Close', 'Cancel'], defaultId: 1, cancelId: 1, noLink: true,
+      checkboxLabel: this.incognito ? undefined : "Don't ask again",
+    }).then(({ response, checkboxChecked }) => {
+      this.confirming = false;
+      if (response !== 0 || this.disposed || this.win.isDestroyed()) return;
+      if (checkboxChecked && !this.incognito) {
+        profile.settings.confirmClose = false;
+        profile.save();
+      }
+      this.closeConfirmed = true;
+      this.win.close();
+    }).catch(() => { this.confirming = false; });
   }
 
   private shortcuts = (wc: WebContents) => {
@@ -151,6 +203,11 @@ export class Browser {
       const shifted: typeof commands = {
         n: this.openPrivate, t: () => t.reopen(), tab: () => cycle(-1), i: () => t.toggleDevTools(),
         r: () => t.wc.reloadIgnoringCache(), o: () => { t.panel = 'bookmarks'; },
+        b: () => {
+          t.profile.settings.bookmarksBar = !t.profile.settings.bookmarksBar;
+          t.profile.save();
+          t.layout();
+        },
         '+': () => zoom(1), '=': () => zoom(1),
       };
       const bindings = input.shift ? shifted : commands;
@@ -209,9 +266,16 @@ export class Browser {
       keepAlive: p.settings.keepAlive, tray: p.settings.closeToTrayWhilePlaying,
       memorySaver: p.settings.memorySaver, sleepingCount: t.sleepingCount(), engine: p.settings.engine,
       player: t.media.player, bookmarks: p.bookmarks,
+      bookmarksBar: p.settings.bookmarksBar, bookmarksBarVisible: t.bookmarksBarVisible,
+      confirmClose: p.settings.confirmClose, restoreSession: p.settings.restoreSession,
+      ...(() => {
+        const all = this.downloads.list();
+        return { downloadCount: all.length, downloading: all.filter(d => d.status === 'progressing').length };
+      })(),
       history: t.panel === 'history' ? p.history : [],
       downloads: t.panel === 'downloads' ? this.downloads.list() : [],
     };
     win.webContents.send('nyx:state', state);
+    try { this.onStateChange?.(); } catch (error) { console.warn('Cannot remember Nyx tabs', error); }
   }
 }

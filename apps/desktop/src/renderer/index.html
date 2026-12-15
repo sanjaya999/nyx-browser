@@ -12,13 +12,9 @@
     <div id="strip">
       <div id="tabs"></div>
       <button id="new" data-icon="plus" title="New tab (Ctrl+T)"></button>
-      <button id="reopen" data-icon="restore" title="Reopen closed tab (Ctrl+Shift+T)"></button>
-      <button id="memory" title="Nyx RAM and sleeping tabs">
-        <span id="ram">— MB</span>
-        <span id="pressure" class="pressure"></span>
-        <span id="sleeping" data-icon="moon"></span>
-      </button>
-      <button id="private" data-icon="mask" title="Open private window (Ctrl+Shift+N)">Private</button>
+      <!-- Empty title-bar area: drag to move the window, double-click to maximize. -->
+      <div id="drag-space"></div>
+      <span id="private" data-icon="mask" title="Private window" hidden>Private</span>
     </div>
     <nav>
       <button id="back" data-icon="back" title="Back"></button>
@@ -32,15 +28,13 @@
       </div>
       <button id="add-listing" hidden>Add to Nyx</button>
       <div id="extension-actions" role="group" aria-label="Extension actions"></div>
-      <button id="extensions" data-icon="extensions" title="Extensions" aria-label="Extensions"></button>
+      <button id="downloads" data-icon="downloads" title="Downloads (Ctrl+J)" hidden></button>
       <button id="shields" data-icon="shields" title="Shields and memory"><b id="count"></b></button>
-      <button id="bookmarks" data-icon="bookmarks" title="Bookmarks"></button>
-      <button id="history" data-icon="history" title="History (Ctrl+H)"></button>
-      <button id="downloads" data-icon="downloads" title="Downloads (Ctrl+J)"></button>
-      <button id="find" data-icon="search" title="Find in page (Ctrl+F)"></button>
+      <button id="extensions" data-icon="extensions" title="Extensions" aria-label="Extensions"></button>
       <button id="menu" title="Menu and settings" aria-label="Menu and settings">⋮</button>
     </nav>
     <div id="suggestions" hidden></div>
+    <div id="bookmarks-bar" role="toolbar" aria-label="Bookmarks bar" hidden></div>
     <section id="player" hidden>
       <button id="jump" data-icon="music" title="Go to playing tab"><strong></strong><small></small></button>
       <button id="previous" data-icon="previous" title="Previous"></button>

@@ -14,7 +14,9 @@ import { Browser } from './browser-window';
 import { installIPC } from './ipc';
 import { NyxBlockingContext } from './shields';
 import { Updater } from './updates';
+import { isQuitting } from './tray';
 import { Storage } from './storage';
+import { SessionStore, type SavedWindow } from './session-store';
 
 // Electron adds this internally even without a command-line argument.
 // Remove the default and still reject explicit overrides from the launcher.
@@ -72,14 +74,35 @@ if (unsafeSwitches.some(flag => app.commandLine.hasSwitch(flag))) {
     });
     updater.start();
     installIPC(windows);
-    function open(incognito: boolean, url?: string) {
+    // "Continue where you left off": remember regular windows' tabs, never private ones.
+    const sessions = new SessionStore(app.getPath('userData'));
+    const snapshot = (): SavedWindow[] => profile.settings.restoreSession
+      ? [...windows].filter(b => !b.incognito && !b.win.isDestroyed()).map(b => b.tabs.sessionSnapshot())
+      : [];
+    const remember = () => sessions.save(snapshot());
+    app.on('before-quit', () => sessions.freeze(snapshot()));
+    function open(incognito: boolean, url?: string, restore?: SavedWindow) {
+      if (!incognito && !isQuitting) sessions.thaw();
       const browser = new Browser(incognito, incognito ? new Storage() : profile, shields,
-        link => open(true, link), () => open(false), incognito ? undefined : updater, url);
+        link => open(true, link), () => open(false), incognito ? undefined : updater, url, restore);
       windows.add(browser);
-      browser.win.once('closed', () => windows.delete(browser));
+      if (!incognito) {
+        browser.onStateChange = remember;
+        browser.onClosing = () => {
+          // The last regular window keeps its tabs for next launch; any other window just drops out.
+          const others = [...windows].filter(b => !b.incognito && b !== browser);
+          if (!others.length) sessions.freeze(snapshot());
+        };
+      }
+      browser.win.once('closed', () => {
+        windows.delete(browser);
+        if (!incognito) remember();
+      });
     }
     openNormal = () => open(false);
     app.on('activate', () => { if (![...windows].some(b => !b.incognito)) open(false); });
-    open(false);
+    const saved = profile.settings.restoreSession ? sessions.load() : [];
+    if (saved.length) for (const window of saved) open(false, undefined, window);
+    else open(false);
   }).catch(error => { console.error(error); app.exit(1); });
 }

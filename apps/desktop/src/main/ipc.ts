@@ -1,7 +1,8 @@
 import { formatWidevineProbe } from './widevine';
 import { listingId } from './web-store';
 import { loginOrigin, readLogin, saveLogin, vaultAvailable } from './logins';
-import { app, dialog, ipcMain } from 'electron';
+import { app, clipboard, dialog, ipcMain, Menu } from 'electron';
+import { webURL } from './security';
 import type { Browser } from './browser-window';
 import { isMode } from './storage';
 import { hostname } from './url';
@@ -138,6 +139,8 @@ export function installIPC(windows: Set<Browser>) {
       case 'ready': t.focusAddress(); browser.refreshMemory(); break;
       case 'new': t.create(); break;
       case 'private': browser.openPrivate(); break;
+      case 'newWindow': if (browser.openNormal) browser.openNormal(); else return; break;
+      case 'print': t.wc.print(); break;
       case 'switch': if (validId) t.select(arg); break;
       case 'close': if (validId) t.close(arg); break;
       case 'mute': if (validId) t.mute(arg); break;
@@ -156,9 +159,46 @@ export function installIPC(windows: Set<Browser>) {
         else if (t.current.error) t.navigate(url);
         else t.wc.reload();
         break;
+      case 'openTab':
+        if (typeof arg === 'string' && arg.length <= 32768 && webURL(arg)) t.create(arg);
+        break;
+      case 'bookmarkMenu': {
+        const bookmark = typeof arg === 'string' ? p.bookmarks.find(e => e.url === arg) : undefined;
+        if (!bookmark) return;
+        const point = forward && typeof forward === 'object' && Number.isFinite(forward.x) && Number.isFinite(forward.y)
+          ? { x: Math.round(forward.x), y: Math.round(forward.y) } : {};
+        const done = () => { if (!browser.win.isDestroyed()) browser.refreshNow(); };
+        Menu.buildFromTemplate([
+          { label: 'Open', click: () => { t.navigate(bookmark.url); t.wc.focus(); done(); } },
+          { label: 'Open in new tab', click: () => { t.create(bookmark.url); done(); } },
+          ...(browser.incognito ? [] : [{ label: 'Open in private window', click: () => browser.openPrivate(bookmark.url) }]),
+          { type: 'separator' },
+          { label: 'Copy link', click: () => clipboard.writeText(bookmark.url) },
+          { label: 'Delete', click: () => {
+            p.bookmarks = p.bookmarks.filter(e => e.url !== bookmark.url);
+            p.save();
+            t.layout();
+            done();
+          } },
+          { type: 'separator' },
+          { label: p.settings.bookmarksBar ? 'Hide bookmarks bar' : 'Show bookmarks bar', click: () => {
+            p.settings.bookmarksBar = !p.settings.bookmarksBar;
+            p.save();
+            t.layout();
+            done();
+          } },
+        ]).popup({ window: browser.win, ...point });
+        return;
+      }
+      case 'bookmarksBar': case 'confirmClose': case 'restoreSession':
+        if (typeof arg !== 'boolean' || browser.incognito) return;
+        p.settings[action] = arg;
+        p.save();
+        if (action === 'bookmarksBar') t.layout();
+        break;
       case 'bookmark': t.toggleBookmark(); break;
-      case 'remove': p.bookmarks = p.bookmarks.filter(e => e.url !== arg); p.save(); break;
-      case 'clear': p.history = []; p.save(); break;
+      case 'remove': p.bookmarks = p.bookmarks.filter(e => e.url !== arg); p.save(); t.layout(); break;
+      case 'clear': p.history = []; p.thumbnails.clear(); p.save(); break;
       case 'panel':
         if (arg === null || ['menu', 'updates', 'extensions', 'passwords', 'settings', 'shields', 'bookmarks', 'history', 'downloads'].includes(arg)) t.panel = arg;
         break;

@@ -1,10 +1,16 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { Thumbnails } from './thumbnails';
 
 const HISTORY_LIMIT = 1000;
 
 export function isMode(value: unknown): value is Mode {
   return value === 'strict' || value === 'standard' || value === 'off';
+}
+
+/** Only remote https favicons are kept; the shell loads them without a referrer. */
+export function safeIcon(icon: unknown): icon is string {
+  return typeof icon === 'string' && icon.length <= 2048 && /^https:\/\/[^\s"'<>]+$/.test(icon);
 }
 
 export interface SavedExtension {
@@ -24,12 +30,15 @@ export class Storage {
     keepAlive: true,
     closeToTrayWhilePlaying: process.platform === 'win32',
     memorySaver: true,
+    bookmarksBar: true, confirmClose: true, restoreSession: true,
     engine: 'DuckDuckGo' as Engine,
   };
+  readonly thumbnails: Thumbnails;
   private file?: string;
 
   // No directory means an in-memory private profile.
-  constructor(directory?: string) {
+  constructor(readonly directory?: string) {
+    this.thumbnails = new Thumbnails(directory);
     if (!directory) return;
     mkdirSync(directory, { recursive: true });
     this.file = join(directory, 'browser.json');
@@ -37,6 +46,7 @@ export class Storage {
       const data = JSON.parse(readFileSync(this.file, 'utf8'));
       const entries = (items: unknown): Entry[] => Array.isArray(items)
         ? items.filter(e => typeof e?.title === 'string' && typeof e.url === 'string' && /^https?:\/\//.test(e.url))
+          .map(e => safeIcon(e.icon) ? { url: e.url, title: e.title, icon: e.icon } : { url: e.url, title: e.title })
         : [];
       if (Array.isArray(data.logins)) this.logins = data.logins.filter((l: any) =>
         typeof l?.origin === 'string' && typeof l.username === 'string' && typeof l.secret === 'string');
@@ -50,7 +60,7 @@ export class Storage {
           if (isMode(mode)) this.modes[host] = mode;
         }
       }
-      for (const key of ['extensionUpdates', 'autoUpdate', 'suggestions', 'rememberHistory', 'autofill', 'keepAlive', 'closeToTrayWhilePlaying', 'memorySaver'] as const) {
+      for (const key of ['extensionUpdates', 'autoUpdate', 'suggestions', 'rememberHistory', 'autofill', 'keepAlive', 'closeToTrayWhilePlaying', 'memorySaver', 'bookmarksBar', 'confirmClose', 'restoreSession'] as const) {
         if (typeof data.settings?.[key] === 'boolean') this.settings[key] = data.settings[key];
       }
       if (data.settings?.engine === 'Google') this.settings.engine = 'Google';
