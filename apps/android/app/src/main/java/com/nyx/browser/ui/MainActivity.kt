@@ -68,7 +68,8 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val uris = WebChromeClient.FileChooserParams.parseResult(result.resultCode, result.data)
-        pendingFileCallback?.onReceiveValue(uris)
+        // Only return content explicitly selected through the system document picker.
+        pendingFileCallback?.onReceiveValue(uris?.filter { it.scheme == "content" }?.toTypedArray())
         pendingFileCallback = null
     }
 
@@ -84,6 +85,16 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
         setupFullscreenCallbacks()
         setupFileChooser()
         app.tabManager.passwordUi = this
+        app.tabManager.confirmSiteAction = { title, message, respond ->
+            if (isFinishing || !hasWindowFocus() || customFullscreenView != null) respond(false)
+            else MaterialAlertDialogBuilder(this)
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton("Allow once") { _, _ -> respond(true) }
+                .setNegativeButton("Cancel") { _, _ -> respond(false) }
+                .setOnCancelListener { respond(false) }
+                .show()
+        }
         requestNotificationPermissionIfNeeded()
 
         app.tabManager.ensureAtLeastOneTab()
@@ -120,7 +131,10 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
         app.tabManager.onFullscreenEnter = null
         app.tabManager.onFullscreenExit = null
         app.tabManager.fileChooserHandler = null
-        if (app.tabManager.passwordUi === this) app.tabManager.passwordUi = null
+        if (app.tabManager.passwordUi === this) {
+            app.tabManager.passwordUi = null
+            app.tabManager.confirmSiteAction = null
+        }
         fillSnackbar?.dismiss()
         pendingFileCallback?.onReceiveValue(null)
         pendingFileCallback = null
@@ -608,7 +622,11 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
             pendingFileCallback?.onReceiveValue(null)
             pendingFileCallback = callback
             try {
-                fileChooserLauncher.launch(params.createIntent())
+                fileChooserLauncher.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = params.acceptTypes.singleOrNull()?.takeIf { it.contains('/') } ?: "*/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)
+                })
                 true
             } catch (_: Exception) {
                 pendingFileCallback = null
@@ -668,7 +686,7 @@ class MainActivity : AppCompatActivity(), TabManager.PasswordUi {
         }
         if (intent.action == Intent.ACTION_VIEW) {
             val url = intent.dataString
-            if (!url.isNullOrBlank()) {
+            if (url != null && app.httpsFirstController.isWebAddress(url)) {
                 app.tabManager.createTab(initialUrl = url, select = true)
             }
         }

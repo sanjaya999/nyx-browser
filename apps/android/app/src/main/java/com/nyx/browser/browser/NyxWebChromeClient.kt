@@ -1,5 +1,6 @@
 package com.nyx.browser.browser
 
+import com.nyx.browser.passwords.PasswordStore
 import android.net.Uri
 import android.view.View
 import android.webkit.ValueCallback
@@ -13,6 +14,7 @@ class NyxWebChromeClient(
     private val onTitleChangedCallback: (tabId: String, title: String) -> Unit,
     private val onEnterFullscreen: (view: View, callback: CustomViewCallback) -> Unit,
     private val onExitFullscreen: () -> Unit,
+    private val requestProtectedMedia: (String, (Boolean) -> Unit) -> Unit,
     private val onShowFileChooser: (ValueCallback<Array<Uri>>, FileChooserParams) -> Boolean = { _, _ -> false }
 ) : WebChromeClient() {
 
@@ -50,13 +52,25 @@ class NyxWebChromeClient(
         super.onHideCustomView()
     }
 
-    override fun onPermissionRequest(request: PermissionRequest?) {
-        if (request == null) return
-        val resources = request.resources ?: emptyArray()
-        if (resources.contains(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID)) {
-            request.grant(arrayOf(PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID))
-        } else {
+    private var pendingMedia: PermissionRequest? = null
+
+    override fun onPermissionRequest(request: PermissionRequest) {
+        val origin = PasswordStore.originOf(request.origin.toString())
+        val media = PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID
+        if (pendingMedia != null || origin == null || request.resources.singleOrNull() != media) {
             request.deny()
+            return
         }
+        pendingMedia = request
+        requestProtectedMedia(origin) { allowed ->
+            if (pendingMedia === request) {
+                pendingMedia = null
+                if (allowed) request.grant(arrayOf(media)) else request.deny()
+            }
+        }
+    }
+
+    override fun onPermissionRequestCanceled(request: PermissionRequest) {
+        if (pendingMedia === request) pendingMedia = null
     }
 }

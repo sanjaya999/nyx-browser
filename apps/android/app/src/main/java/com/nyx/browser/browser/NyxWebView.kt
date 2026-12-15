@@ -38,15 +38,17 @@ class NyxWebView(appContext: Context) : WebView(MutableContextWrapper(appContext
             databaseEnabled = false
             setGeolocationEnabled(false)
             setSupportMultipleWindows(false)
-            mediaPlaybackRequiresUserGesture = false
+            mediaPlaybackRequiresUserGesture = true
             useWideViewPort = true
             loadWithOverviewMode = true
             builtInZoomControls = true
             displayZoomControls = false
             setSupportZoom(true)
             allowFileAccess = false
-            allowContentAccess = true
-            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            allowContentAccess = false
+            allowFileAccessFromFileURLs = false
+            allowUniversalAccessFromFileURLs = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             cacheMode = WebSettings.LOAD_DEFAULT
             javaScriptCanOpenWindowsAutomatically = false
             safeBrowsingEnabled = true
@@ -84,7 +86,7 @@ class NyxWebView(appContext: Context) : WebView(MutableContextWrapper(appContext
         if (isActive || isAudible) {
             setRendererPriorityPolicy(RENDERER_PRIORITY_IMPORTANT, false)
             if (isAudible) {
-                settings.mediaPlaybackRequiresUserGesture = false
+                settings.mediaPlaybackRequiresUserGesture = true
             }
         } else {
             setRendererPriorityPolicy(RENDERER_PRIORITY_WAIVED, true)

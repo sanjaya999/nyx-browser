@@ -39,6 +39,7 @@ class NyxApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        android.webkit.WebView.setWebContentsDebuggingEnabled(false)
 
         // The bundled ruleset is large (~300k domains), so it is decoded off the main
         // thread. Network requests made before it is ready wait briefly for it
@@ -51,7 +52,6 @@ class NyxApplication : Application() {
             try {
                 val loaded = loadBundledRuleset()
                 urlCleaner.update(loaded.effectiveUrlCleaner)
-                httpsFirstController.update(loaded.httpsFirst)
                 adBlockEngine.updateRuleset(loaded)
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to load bundled adblock ruleset", t)

@@ -3,7 +3,6 @@ package com.nyx.browser.ui
 import android.app.DownloadManager
 import android.net.Uri
 import android.os.Environment
-import android.webkit.CookieManager
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.widget.Toast
@@ -85,6 +84,7 @@ class TabManager(
         fun offerFill(tabId: String, origin: String, logins: List<Login>, fill: (Login) -> Unit)
     }
 
+    var confirmSiteAction: ((String, String, (Boolean) -> Unit) -> Unit)? = null
     var passwordUi: PasswordUi? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -300,11 +300,17 @@ class TabManager(
     fun loadInputInActiveTab(rawInput: String) {
         val tab = ensureAtLeastOneTab()
         val resolved = resolveUserInput(rawInput)
-        if (rawInput.isNotBlank()) browserPrefs?.recordVisit(resolved, rawInput.trim())
+        if (rawInput.isNotBlank() && httpsFirstController.isWebAddress(resolved)) {
+            browserPrefs?.recordVisit(httpsFirstController.maybeUpgrade(urlCleaner.clean(resolved)), rawInput.trim())
+        }
         loadUrlInTab(tab, resolved)
     }
 
     fun loadUrlInTab(tab: BrowserTab, rawUrl: String) {
+        if (!httpsFirstController.isWebAddress(rawUrl)) {
+            Toast.makeText(appContext, "Invalid web address", Toast.LENGTH_SHORT).show()
+            return
+        }
         val cleaned = urlCleaner.clean(rawUrl)
         val upgraded = httpsFirstController.maybeUpgrade(cleaned)
         tab.url = upgraded
@@ -393,7 +399,17 @@ class TabManager(
         )
 
         webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            mainHandler.post { startDownload(url, userAgent, contentDisposition, mimeType) }
+            val origin = PasswordStore.originOf(url)
+            if (origin == null || !httpsFirstController.isWebAddress(url) || !isActiveTab(tabId)) {
+                Toast.makeText(appContext, R.string.download_unsupported, Toast.LENGTH_SHORT).show()
+            } else {
+                val name = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                confirmSiteAction?.invoke("Download file?", "$origin\n$name") { allowed ->
+                    if (allowed && isActiveTab(tabId) && tab.webView === webView) {
+                        startDownload(url, userAgent, contentDisposition, mimeType)
+                    }
+                }
+            }
         }
 
         webView.webChromeClient = NyxWebChromeClient(
@@ -415,8 +431,19 @@ class TabManager(
                     }
                 }
             },
+            requestProtectedMedia = { origin, respond ->
+                val ask = confirmSiteAction
+                fun matches() = isActiveTab(tabId) && tab.webView === webView &&
+                    PasswordStore.originOf(webView.url) == origin && PasswordStore.originOf(tab.url) == origin
+                if (ask == null || !matches()) respond(false)
+                else ask("Allow protected playback?", "$origin wants to use a protected media identifier for this request.") {
+                    respond(it && matches())
+                }
+            },
             onShowFileChooser = { callback, params ->
-                fileChooserHandler?.invoke(callback, params) ?: false
+                if (isActiveTab(tabId) && PasswordStore.originOf(webView.url) != null)
+                    fileChooserHandler?.invoke(callback, params) ?: false
+                else false
             },
             onEnterFullscreen = { view, callback ->
                 onFullscreenEnter?.invoke(view, callback)
@@ -430,7 +457,7 @@ class TabManager(
     }
 
     private fun startDownload(url: String, userAgent: String?, contentDisposition: String?, mimeType: String?) {
-        if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+        if (PasswordStore.originOf(url) == null) {
             Toast.makeText(appContext, R.string.download_unsupported, Toast.LENGTH_SHORT).show()
             return
         }
@@ -438,7 +465,6 @@ class TabManager(
             val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
             val request = DownloadManager.Request(Uri.parse(url)).apply {
                 setMimeType(mimeType)
-                CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
                 if (!userAgent.isNullOrBlank()) addRequestHeader("User-Agent", userAgent)
                 setTitle(fileName)
                 setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)

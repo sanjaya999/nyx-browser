@@ -3,7 +3,6 @@ package com.nyx.browser.browser
 import android.graphics.Bitmap
 import android.net.http.SslError
 import android.webkit.SslErrorHandler
-import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -58,12 +57,11 @@ class NyxWebViewClient(
         view: WebView?,
         request: WebResourceRequest?
     ): Boolean {
-        val rawUrl = request?.url?.toString() ?: return false
-        if (!rawUrl.startsWith("http://", ignoreCase = true) &&
-            !rawUrl.startsWith("https://", ignoreCase = true)
-        ) {
-            return false
-        }
+        if (request == null || !request.isForMainFrame) return false
+        val rawUrl = request.url.toString()
+        if (!httpsFirstController.isWebAddress(rawUrl)) return true
+        // Never replay a form submission as a GET.
+        if (request.method != "GET") return httpsFirstController.maybeUpgrade(rawUrl) != rawUrl
 
         val cleaned = urlCleaner.clean(rawUrl)
         val upgraded = httpsFirstController.maybeUpgrade(cleaned)
@@ -112,32 +110,7 @@ class NyxWebViewClient(
         error: SslError?
     ) {
         handler?.cancel()
-        val failedUrl = error?.url ?: return
-        if (httpsFirstController.wasRecentlyUpgraded(failedUrl)) {
-            httpsFirstController.recordHttpsFailure(failedUrl)
-            val downgraded = httpsFirstController.downgradeToHttp(failedUrl)
-            if (downgraded != failedUrl) {
-                view?.post { view.loadUrl(downgraded) }
-            }
-        }
-    }
-
-    override fun onReceivedError(
-        view: WebView?,
-        request: WebResourceRequest?,
-        error: WebResourceError?
-    ) {
-        super.onReceivedError(view, request, error)
-        if (request?.isForMainFrame == true) {
-            val failedUrl = request.url?.toString() ?: return
-            if (httpsFirstController.wasRecentlyUpgraded(failedUrl)) {
-                httpsFirstController.recordHttpsFailure(failedUrl)
-                val downgraded = httpsFirstController.downgradeToHttp(failedUrl)
-                if (downgraded != failedUrl) {
-                    view?.post { view.loadUrl(downgraded) }
-                }
-            }
-        }
+        onLoadingStateChanged(tabId, false)
     }
 
     private fun applyCosmetics(view: WebView, url: String?) {
