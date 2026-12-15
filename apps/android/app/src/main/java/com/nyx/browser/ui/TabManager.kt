@@ -46,7 +46,13 @@ data class BrowserTab(
 data class TabSnapshot(
     val tabs: List<BrowserTab>,
     val activeTabId: String?,
-    val activeMediaState: MediaState?
+    val activeMediaState: MediaState?,
+    /**
+     * Bumped on every emit. BrowserTab objects are mutated in place, so without this
+     * a new snapshot compares equal to the previous one and StateFlow drops it
+     * (the Shields badge, URL bar and progress then never refresh).
+     */
+    val revision: Long = 0L
 )
 
 class TabManager(
@@ -501,12 +507,15 @@ class TabManager(
 
     private fun findTab(tabId: String): BrowserTab? = tabs.firstOrNull { it.id == tabId }
 
+    private var stateRevision = 0L
+
     private fun emitState() {
         val mediaTab = getAudibleTab()
         _state.value = TabSnapshot(
             tabs = tabs.toList(),
             activeTabId = activeTabId,
-            activeMediaState = mediaTab?.mediaState?.takeIf { it.hasMedia }
+            activeMediaState = mediaTab?.mediaState?.takeIf { it.hasMedia },
+            revision = ++stateRevision
         )
     }
 

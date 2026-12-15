@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "visibilitySpoofExclude": [
+    "meet.google.com",
+    "zoom.us",
+    "zoom.com",
+    "zoomgov.com",
+    "teams.microsoft.com",
+    "teams.live.com",
+    "teams.cloud.microsoft",
+    "webex.com",
+    "whereby.com",
+    "meet.jit.si",
+    "discord.com",
+    "app.slack.com"
+  ],
+  "knownMediaHosts": [
+    "youtube.com",
+    "m.youtube.com",
+    "music.youtube.com",
+    "youtube-nocookie.com",
+    "open.spotify.com",
+    "soundcloud.com",
+    "bandcamp.com",
+    "deezer.com",
+    "tidal.com",
+    "listen.tidal.com",
+    "twitch.tv",
+    "m.twitch.tv"
+  ]
+}

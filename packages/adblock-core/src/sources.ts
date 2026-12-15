@@ -115,6 +115,23 @@ export const FILTER_SOURCES: readonly FilterSource[] = Object.freeze([
     priority: 30,
   },
   {
+    // DNS-grade ad/tracker/telemetry domain list (low false-positive "mini" build).
+    // Covers analytics, error trackers, in-app ad SDKs and OEM telemetry that the
+    // browser-oriented ABP lists above do not.
+    id: 'hagezi-pro-mini',
+    name: 'HaGeZi Multi PRO mini',
+    urls: [
+      'https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt',
+      'https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/adblock/pro.mini.txt',
+      'https://codeberg.org/hagezi/mirror2/raw/branch/main/dns-blocklists/adblock/pro.mini.txt',
+    ],
+    kind: 'abp',
+    targets: ['desktop', 'android'],
+    required: false,
+    minBytes: 500_000,
+    priority: 35,
+  },
+  {
     id: 'fanboy-annoyances',
     name: "Fanboy's Annoyance List",
     urls: [

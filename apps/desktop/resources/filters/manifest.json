@@ -1,0 +1,190 @@
+{
+  "schemaVersion": 1,
+  "name": "nyx-adblock-bundle",
+  "coreVersion": "0.1.0",
+  "generatedAt": "2026-12-15T06:00:35.635Z",
+  "mode": "live",
+  "degraded": false,
+  "engine": {
+    "name": "@ghostery/adblocker",
+    "version": "2.20.3",
+    "resources": true
+  },
+  "sources": [
+    {
+      "id": "nyx-custom",
+      "name": "Nyx Browser custom rules",
+      "url": null,
+      "origin": "local",
+      "ok": true,
+      "bytes": 5640,
+      "sha256": "7049523d06962797158391ea1a60ca235198fe9580405c25d4a2cb3deb2cd8dc"
+    },
+    {
+      "id": "ubo-filters",
+      "name": "uBlock filters",
+      "url": "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+      "origin": "remote",
+      "ok": true,
+      "bytes": 455137,
+      "sha256": "2f18e5d8be2b2078d0851bcd12c627c336b60fe53a563a777dc3f8da69494a1e"
+    },
+    {
+      "id": "ubo-quick-fixes",
+      "name": "uBlock filters – Quick fixes",
+      "url": "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt",
+      "origin": "remote",
+      "ok": true,
+      "bytes": 89980,
+      "sha256": "ac55d650d450c544322467afd88e44198200f01c16d6af63974d9458bf061b6f"
+    },
+    {
+      "id": "ubo-unbreak",
+      "name": "uBlock filters – Unbreak",
+      "url": "https://ublockorigin.github.io/uAssets/filters/unbreak.txt",
+      "origin": "remote",
+      "ok": true,
+      "bytes": 282199,
+      "sha256": "7331db50c658883e8b8d09a9a3e6575fc638c7c8be204dae5c21790796438be5"
+    },
+    {
+      "id": "ubo-privacy",
+      "name": "uBlock filters – Privacy",
+      "url": "https://ublockorigin.github.io/uAssets/filters/privacy.txt",
+      "origin": "remote",
+      "ok": true,
+      "bytes": 186108,
+      "sha256": "971224fdf7095feb1888d44886023f105819fd16b2f7e2c48b5d090de4d258fb"
+    },
+    {
+      "id": "ubo-badware",
+      "name": "uBlock filters – Badware risks",
+      "url": "https://ublockorigin.github.io/uAssets/filters/badware.txt",
+      "origin": "remote",
+      "ok": true,
+      "bytes": 267541,
+      "sha256": "f4edddde811d461c55374298e9832b32cbda4dd241dfb7f7d16204f64264deb8"
+    },
+    {
+      "id": "easylist",
+      "name": "EasyList",
+      "url": "https://easylist.to/easylist/easylist.txt",
+      "origin": "remote",
+      "ok": true,
+      "bytes": 2139051,
+      "sha256": "5a68121f6f44af10362233ef32c99cb0c003968c920f9d945ead951870cadd99"
+    },
+    {
+      "id": "easyprivacy",
+      "name": "EasyPrivacy",
+      "url": "https://easylist.to/easylist/easyprivacy.txt",
+      "origin": "remote",
+      "ok": true,
+      "bytes": 1529789,
+      "sha256": "ac4ba013c1b4a1c4323e1059a31805a5db003d0bdba0d1690667b0629de96e27"
+    },
+    {
+      "id": "peter-lowe",
+      "name": "Peter Lowe's Ad and tracking server list",
+      "url": "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=1&mimetype=plaintext",
+      "origin": "remote",
+      "ok": true,
+      "bytes": 70977,
+      "sha256": "3c211eaffebb72ec2bc13ae3127e7a5e7191b255f3849e3c824af4d326b1b2a4"
+    },
+    {
+      "id": "hagezi-pro-mini",
+      "name": "HaGeZi Multi PRO mini",
+      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.mini.txt",
+      "origin": "remote",
+      "ok": true,
+      "bytes": 2908298,
+      "sha256": "50da9801e00e78a9d6a38dc8e0055ba4cea27710eeca500430f150100836d780"
+    },
+    {
+      "id": "fanboy-annoyances",
+      "name": "Fanboy's Annoyance List",
+      "url": "https://secure.fanboy.co.nz/fanboy-annoyance.txt",
+      "origin": "remote",
+      "ok": true,
+      "bytes": 2192652,
+      "sha256": "84c09857fc5dd0c5e2ab86ecf56b3f064bde415e79c51d6e19ad6b551460f458"
+    },
+    {
+      "id": "adguard-cname",
+      "name": "AdGuard CNAME-cloaked trackers",
+      "url": "https://raw.githubusercontent.com/AdguardTeam/cname-trackers/master/data/combined_disguised_trackers.txt",
+      "origin": "remote",
+      "ok": true,
+      "bytes": 10415577,
+      "sha256": "a6d88dd8de8740cbf4f1bc01757f1f68e9d4a507274f17d3a1b36805fb1ba88f"
+    },
+    {
+      "id": "ubo-resources",
+      "name": "uBlock Origin resources (scriptlets & redirects)",
+      "url": "https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin/resources.json",
+      "origin": "remote",
+      "ok": true,
+      "bytes": 183850,
+      "sha256": "5ce0ce483f0e5514308ccb0240960a9dd7bfeab417debeef96960dce2c95f690"
+    }
+  ],
+  "files": {
+    "desktop-ghostery.bin": {
+      "bytes": 30374797,
+      "sha256": "a035174a4cab7a4df1e92a8ac6362f5c497f45a2a4ba9be1fb03dfa9597fee41"
+    },
+    "ruleset.v1.json": {
+      "bytes": 14617821,
+      "sha256": "eb3e6a4e91294b35282240c27e1abd98a46ae509d7ffa7c0c96a0e95e28709bf"
+    },
+    "seed-domains.txt": {
+      "bytes": 3679,
+      "sha256": "693e98139462c52fe86d5c136ea2b5ec7b5e3570a7c6adcaadb95caec05e52ab"
+    },
+    "rules/tracking-params.json": {
+      "bytes": 2787,
+      "sha256": "e05bc0179f45b967cbaea76bf9e09aec57504c395abb0525889613a2329668e3"
+    },
+    "rules/https-first.json": {
+      "bytes": 2244,
+      "sha256": "ecc1c6758c68073d7a4a97bd5367062d7a1cd42b38a915802b82933e23f93445"
+    },
+    "rules/media-hosts.json": {
+      "bytes": 580,
+      "sha256": "1e961450000276ce30190b4cf7f0dbe645b635b3ca2a0953d60d7cb1f71d1726"
+    },
+    "injectables/nyx-visibility.js": {
+      "bytes": 3863,
+      "sha256": "193e49c3c6bb628c7ea999fc6eba0316bd65141e070a72c12790a0bdcf2a8c28"
+    },
+    "injectables/nyx-media-bridge.js": {
+      "bytes": 14978,
+      "sha256": "af5ca6d312b2b61294844bb7113d7dc6f492bb0124ef0a7d0c6fd576e51dd475"
+    },
+    "injectables/nyx-yt-defuser.js": {
+      "bytes": 14232,
+      "sha256": "df6e72bc109f5aaa8d355c7365c19687f6929e8bbbcaa4ec48160510b419df4f"
+    },
+    "injectables/nyx-cosmetic-android.js": {
+      "bytes": 12440,
+      "sha256": "24e9ecb1f0ca827c3a36ebba56da67de882a65bf83d3989da638232e37de1ce7"
+    }
+  },
+  "stats": {
+    "desktop": {
+      "inputLines": 647937,
+      "droppedByGuard": 5,
+      "bytes": 30374797
+    },
+    "android": {
+      "blockedDomains": 277644,
+      "exceptionDomains": 6,
+      "urlRules": 28821,
+      "cosmeticGlobal": 15000,
+      "cosmeticDomains": 29879,
+      "scriptletDomains": 8521,
+      "bytes": 14617821
+    }
+  }
+}

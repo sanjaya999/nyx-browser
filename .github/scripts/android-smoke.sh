@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Emulator smoke test: install the built APK, open an adblock test page, capture evidence.
+set -uo pipefail
+mkdir -p smoke
+APK=$(find apks -name '*.apk' -path '*apk-out*' | head -n1)
+[ -n "$APK" ] || APK=$(find apks -name '*debug*.apk' | head -n1)
+echo "Installing $APK"
+adb install -r "$APK" || { echo "::error::adb install failed"; exit 1; }
+adb logcat -c
+adb shell am start -W -n com.nyx.browser/.ui.MainActivity -a android.intent.action.VIEW -d "https://adblock.turtlecute.org/"
+sleep 50
+adb exec-out screencap -p > smoke/adblock-test.png
+adb shell input swipe 540 1700 540 600 400; sleep 3
+adb exec-out screencap -p > smoke/adblock-test-scrolled.png
+adb shell am start -W -n com.nyx.browser/.ui.MainActivity -a android.intent.action.VIEW -d "https://www.youtube.com/"
+sleep 25
+adb exec-out screencap -p > smoke/youtube.png
+adb logcat -d > smoke/logcat.txt || true
+adb shell dumpsys meminfo com.nyx.browser > smoke/meminfo.txt || true
+grep -E "TOTAL PSS|TOTAL RSS|Native Heap|Dalvik Heap" smoke/meminfo.txt | head -8 || true
+if grep -q "FATAL EXCEPTION" smoke/logcat.txt; then
+  echo "::error::App crashed"; grep -A40 "FATAL EXCEPTION" smoke/logcat.txt | head -80; exit 1
+fi
+grep -E "NyxApplication|nyx-ruleset" smoke/logcat.txt | head -20 || true
+adb shell pidof com.nyx.browser >/dev/null || { echo "::error::App is not running"; exit 1; }
+echo "Smoke test passed"

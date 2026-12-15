@@ -25,3 +25,6 @@ apps/android/.idea/
 *.aab
 *.keystore
 *.jks
+
+# Generated in CI by sync-android.mjs / gen-android-parity.mjs
+apps/android/app/src/test/resources/vectors/

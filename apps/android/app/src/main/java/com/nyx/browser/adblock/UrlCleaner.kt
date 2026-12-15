@@ -5,12 +5,25 @@ import java.util.Locale
 class UrlCleaner(
     rules: UrlCleanerRules = UrlCleanerRules()
 ) {
-    private val globalPrefixes: List<String> = rules.globalPrefixes.map { it.lowercase(Locale.ROOT) }
-    private val globalExact: HashSet<String> = rules.global.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
-    private val scopedByHost: Map<String, Set<String>> = rules.scoped.entries.associate { (host, params) ->
-        DomainUtils.normalizeHost(host) to params.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
+    private class State(rules: UrlCleanerRules) {
+        val globalPrefixes: List<String> = rules.globalPrefixes.map { it.lowercase(Locale.ROOT) }
+        val globalExact: HashSet<String> = rules.global.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
+        val scopedByHost: Map<String, Set<String>> = rules.scoped.entries.associate { (host, params) ->
+            DomainUtils.normalizeHost(host) to params.mapTo(HashSet()) { it.lowercase(Locale.ROOT) }
+        }
+        val exceptHosts: HashSet<String> = rules.exceptHosts.mapTo(HashSet()) { DomainUtils.normalizeHost(it) }
     }
-    private val exceptHosts: HashSet<String> = rules.exceptHosts.mapTo(HashSet()) { DomainUtils.normalizeHost(it) }
+
+    @Volatile private var state = State(rules)
+    private val globalPrefixes get() = state.globalPrefixes
+    private val globalExact get() = state.globalExact
+    private val scopedByHost get() = state.scopedByHost
+    private val exceptHosts get() = state.exceptHosts
+
+    /** Swap in rules loaded after startup (the bundled ruleset loads off the main thread). */
+    fun update(rules: UrlCleanerRules) {
+        state = State(rules)
+    }
 
     fun clean(url: String): String {
         val qIdx = url.indexOf('?')

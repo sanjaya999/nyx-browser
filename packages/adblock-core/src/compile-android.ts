@@ -20,14 +20,14 @@ export interface AndroidLimits {
 }
 
 export const DEFAULT_ANDROID_LIMITS: Readonly<AndroidLimits> = Object.freeze({
-  maxBlockedDomains: 150_000,
-  maxUrlRules: 25_000,
+  maxBlockedDomains: 400_000,
+  maxUrlRules: 40_000,
   maxCosmeticGlobal: 15_000,
-  maxCosmeticDomains: 25_000,
+  maxCosmeticDomains: 30_000,
   maxSelectorsPerDomain: 256,
   maxScriptletDomains: 10_000,
   maxSelectorLength: 1_000,
-  maxBytes: 5_900_000,
+  maxBytes: 20_000_000,
 });
 
 export interface CompileAndroidOptions extends RuleConfigs {
